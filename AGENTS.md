@@ -17,13 +17,14 @@ You may add and manage tasks and run Jira sync for the user. Go through the runn
 
 ### The server
 
-- Address: `http://localhost:4747`. Check that it is running with `curl -s -o /dev/null -w '%{http_code}' http://localhost:4747/`. If it isn't, start it from the plaintasks checkout the user runs (not a scratch worktree) with `node bin/plaintasks.js --no-open`, and leave it running.
+- Address: `http://localhost:PORT`. The plaintasks app (which runs the server in the menu bar) writes its port to `~/.config/plaintasks/port` (`PLAINTASKS_CONFIG_DIR` applies); use 4747 if that file is missing. Check that it is running with `curl -s -o /dev/null -w '%{http_code}' http://localhost:$(cat ~/.config/plaintasks/port 2>/dev/null || echo 4747)/`. If it isn't, run `open -a plaintasks`. If the app isn't installed, start the server from the plaintasks checkout the user runs (not a scratch worktree) with `node bin/plaintasks.js --no-open`, and leave it running.
 - Every `/api/` call needs the header `x-plaintasks-token` set to the contents of `~/.config/plaintasks/session-token`. POST bodies must be JSON with `content-type: application/json`.
 - Responses are JSON. On success, `message` is a plain sentence to pass on to the user. On failure, the reply is `{ "ok": false, "message": "..." }` with a 4xx status.
 
 ```sh
 T=$(cat ~/.config/plaintasks/session-token)
-pt() { curl -s -H "x-plaintasks-token: $T" -H 'content-type: application/json' "http://localhost:4747$@"; }
+P=$(cat ~/.config/plaintasks/port 2>/dev/null || echo 4747)
+pt() { curl -s -H "x-plaintasks-token: $T" -H 'content-type: application/json' "http://localhost:$P$@"; }
 pt /api/summary                                   # lists (ids, names, files), views, counts
 pt '/api/search?q=budget'                         # open tasks matching text: id, text, fileLabel, line
 pt '/api/detail?id=ID'                            # everything about one task, including raw line and jira key
@@ -137,7 +138,7 @@ New issues are created with the file's status, including done (done tasks are cr
 
 ## 3. Changing plaintasks itself
 
-- Node 20 or later, no runtime dependencies. Run `npm install` (dev only: jsdom, axe-core), then `npm test`.
+- Node 20 or later, no runtime dependencies. Run `npm install` (dev only: jsdom, axe-core, electron, electron-builder), then `npm test`. The macOS app is in `electron/` (main process, menus, menu bar item); the UI is still `public/` served by `src/server.js`. `npm run app` runs it, `npm run dist` builds `dist/mac-arm64/plaintasks.app`.
 - The UI must work fully with the keyboard and VoiceOver. Follow the existing patterns: native `<dialog>` with a heading, labelled fields, `role="alert"` errors, and announcements through `PT.announce`. Add an axe check in `test/ui.test.js` for any new dialog.
 - Tests use synthetic fixtures only. Never put real task files, names or Jira data in the repository.
 - When behaviour changes, update the README, `docs/COMMANDS.txt` and the in-app help (`public/index.html`).

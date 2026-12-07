@@ -4,15 +4,35 @@ An accessible, screen-reader-first to-do manager for people who keep their tasks
 
 plaintasks reads the text files in the folders you choose, shows every task in one keyboard-driven list, and writes changes (done, waiting, due dates) back into those same files. **Your text files are the only source of truth.** There is no task database. The app only keeps a throwaway in-memory index that is rebuilt from the files.
 
-It runs as a small web app on `localhost`, designed for Safari with VoiceOver on macOS. No runtime dependencies. Needs Node 20 or newer.
+It is a macOS app (Electron) that shows the same keyboard-driven page it always did, designed for VoiceOver. Inside, it runs the plaintasks server on `localhost`, so AI chats and scripts keep using the same API. The server code has no runtime dependencies. Needs Node 20 or newer to develop.
 
-## Start
+## The app
+
+```sh
+npm install
+npm run dist          # builds dist/mac-arm64/plaintasks.app, signed with a code-signing identity from your keychain
+cp -R dist/mac-arm64/plaintasks.app /Applications/
+```
+
+`npm run dist:dmg` makes a disk image instead. The build signs with the first suitable identity in your login keychain (an Apple Development certificate is enough on your own Mac). Without one it is left unsigned, which also runs locally. Other Macs need a Developer ID certificate and notarization to open it without a warning.
+
+What the app does:
+
+- Native macOS menus. File has New Task (Command-N), Sync with Jira and Manage Lists. Edit has Undo Last Task Change (Option-Command-Z) and Find Tasks (Command-F). View lists every task view. Settings is Command-comma. The single-letter keys in the list still work as before.
+- Closing the window (Command-W) hides it. The app keeps running with a check-mark icon in the menu bar, so the agent API stays available. Click the icon to bring the window back; right-click it for New Task, Open at Login and Quit. Command-Q quits.
+- Only one copy runs. Opening it again brings the window forward.
+- The server listens on `http://localhost:4747`. If that port is taken (for example by `npm start`), it picks a free one. The port in use is always written to `~/.config/plaintasks/port` (removed on quit).
+- Window size and position are remembered. Zoom (Command-plus and minus) works and the page reflows.
+
+During development, `npm run app` runs the app from the checkout with the View menu's Reload and developer tools. `npm run icons` regenerates the icons in `build/`.
+
+## Start in a browser instead
 
 ```sh
 npm start
 ```
 
-This starts the server on `http://localhost:4747` and opens Safari. If no folders are set up yet it opens the settings page. Options: `--port 4748`, `--no-open`.
+This starts the server on `http://localhost:4747` and opens Safari. If no folders are set up yet it opens the settings page. Options: `--port 4748`, `--no-open`. Quit the app first, or it will already be using port 4747.
 
 First run: on the settings page type a folder path (for example `~/Documents/notes`) or a single `.txt`/`.md` file, or pick them in the browser, then press Add. You can add as many folders and files as you like; each folder lets you tick which files and subfolders to include. Go back to the task list.
 

@@ -10,6 +10,10 @@
   },
   "scripts": {
     "start": "node bin/plaintasks.js",
+    "app": "electron .",
+    "dist": "electron-builder --mac --dir",
+    "dist:dmg": "electron-builder --mac dmg",
+    "icons": "node scripts/make-icons.js",
     "test": "node --test --test-concurrency=1 \"test/**/*.test.js\""
   },
   "engines": {
@@ -17,6 +21,38 @@
   },
   "devDependencies": {
     "axe-core": "^4.10.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "jsdom": "^26.0.0"
+  },
+  "main": "electron/main.js",
+  "author": "jonathan-s01",
+  "build": {
+    "appId": "com.jonathan-s01.plaintasks",
+    "productName": "plaintasks",
+    "artifactName": "${productName}-${version}-${arch}.${ext}",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**",
+      "build/trayTemplate*.png",
+      "src/**",
+      "public/**",
+      "package.json"
+    ],
+    "asar": true,
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        "dir"
+      ],
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "electronLanguages": [
+      "en-US"
+    ]
   }
 }
