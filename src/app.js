@@ -11,7 +11,7 @@ const { applyOp, OpError } = require('./ops');
 const { markerInfo, ampNote, parseText } = require('./parser');
 const { replaceLine, replaceLines, removeLines, moveLine, ConflictError } = require('./writer');
 const { formatDate, toISO } = require('./dates');
-const { askText, jiraSkipText, subtasksOf, allViews, buildView, viewCounts, untriaged, listTasks, fileBacked } = require('./views');
+const { askText, jiraSkipText, subtasksOf, allViews, buildView, viewCounts, lensCounts, untriaged, listTasks, fileBacked } = require('./views');
 const { convertRtfFiles } = require('./rtf');
 const { JiraClient, JiraError, KEY_RE } = require('./jira');
 const { cleanSync } = require('./jirasync');
@@ -74,13 +74,14 @@ class App {
 
   // ---- reading ----
 
-  summary() {
+  summary(scope = '') {
     const today = this.now();
     this.stampCreated();
     const counts = viewCounts(this.index, this.stateData, today);
     return {
       rev: this.index.rev,
       views: allViews(this.stateData).map((v) => ({ id: v.id, title: v.title, count: counts[v.id] })),
+      lensCounts: lensCounts(this.index, this.stateData, scope, today),
       lists: this.stateData.lists.map((l) => ({ id: l.id, name: l.name, count: counts[`list:${l.id}`], folder: l.folder, sort: l.sort, file: l.file || '', fileTasks: fileBacked(l), notActionable: !!l.notActionable, jiraSync: !!l.jiraSync, jiraLabels: l.jiraLabels || [], jiraStatus: l.jiraStatus || '', notesFile: l.file ? (this.fileEntry(l.file) || {}).label || null : null })),
       lastList: this.stateData.lastList,
       folders: this.config.folders.length,

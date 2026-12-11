@@ -18,7 +18,7 @@ cp -R dist/mac-arm64/plaintasks.app /Applications/
 
 What the app does:
 
-- Native macOS menus. File has New Task (Command-N), Sync with Jira and Manage Lists. Edit has Undo Last Task Change (Option-Command-Z) and Find Tasks (Command-F). View lists every task view. Settings is Command-comma. The single-letter keys in the list still work as before.
+- Native macOS menus. File has New Task in the current list (Command-N), New List (Shift-Command-N), Find or Add Task (Option-Command-N), Sync with Jira and Manage Lists. Edit has Undo Last Task Change (Option-Command-Z) and Find Tasks (Command-F). View lists every task view, with Command-1 to Command-9 and Command-0 for the numbered ones (Reset Zoom moves to Option-Command-0). Settings is Command-comma. The single-letter keys in the list still work as before.
 - Closing the window (Command-W) hides it. The app keeps running with a check-mark icon in the menu bar, so the agent API stays available. Click the icon to bring the window back; right-click it for New Task, Open at Login and Quit. Command-Q quits.
 - Only one copy runs. Opening it again brings the window forward.
 - The server listens on `http://localhost:4747`. If that port is taken (for example by `npm start`), it picks a free one. The port in use is always written to `~/.config/plaintasks/port` (removed on quit).
@@ -117,6 +117,18 @@ All open, by file, by group or project, buckets and their tasks, open questions 
 - **Not actionable lists.** Manage lists and the New list form have "Not actionable (events, meetings, ideas)", off by default. Tasks on such a list (any list with that setting that holds the task) stay out of My Day and Next actions but still show everywhere else. Tick it on lists such as Ideas, One-off meetings, Recurring meetings and Conferences and events; nothing is guessed from list names.
 - `t` picks or unpicks the task. Shift+`p` cycles priority. Shift+`b` opens the blocked-by dialog.
 
+## Layout
+
+The window is laid out like a Mac app: a toolbar (search, panel toggles, Manage lists, Sync with Jira, AI instructions, Keyboard shortcuts, Settings), a row of view tabs, then three panes.
+
+- **Lists panel (left).** All tasks, your lists (nested by their folder, expand and collapse with Right and Left like Finder's list view), the smart lists (My Day, Next actions, Waiting on me, Waiting on others, Important, In progress, Open questions, Due soon, Recently added, Buckets, Triage) and All lists. Choosing a list makes the tabs show that list.
+- **Tabs (top).** Open (`1`), By file (`2`), By group (`3`), Schedule (`4`), Completed (`9`), plus In list order when a list is chosen. They show the chosen list, or all lists under All tasks. The other number keys (`5`–`8`, `0`) open the smart lists of the same name.
+- **Tasks (middle).** The list as before.
+- **Details panel (right).** Enter on a task opens it and moves focus to the name. Everything is editable: name, status, priority, due and check-in dates, lists, buckets, blockers, Jira, and its subtasks. Fields save when you change them or press Enter. **More actions** opens the old actions menu.
+- **Notes panel (bottom).** Opens with a task that has notes (or any task when set to On); one field per note line, plus Add a note. Enter on a note row jumps to that note.
+
+Each panel has a toggle button in the toolbar and a View menu item: Option-Command-S (lists), Option-Command-I (details), Option-Command-B (notes). The notes toggle cycles Auto, On and Off. `v` jumps to the lists panel; Escape returns to the tasks. Panel visibility is remembered.
+
 ## Keyboard
 
 Press `?` in the app for the list (Escape closes it). Every command is also written out in plain text in [docs/COMMANDS.txt](docs/COMMANDS.txt). The short version:
@@ -125,7 +137,7 @@ Press `?` in the app for the list (Escape closes it). Every command is also writ
 | --- | --- |
 | Up / Down, Home / End, PageUp / PageDown | move through the list |
 | Right / Left | expand / collapse subtasks, move to first child / parent |
-| Enter | actions menu for the item, with its full details (dates, file, notes, Jira, buckets and where they come from) |
+| Enter | on a task, open the details panel (everything about it, editable; More actions has the old menu). On a group, expand or collapse; on a list in the sidebar, open it |
 | `+` (or `x`) | done / reopen |
 | `<` / `>` | toggle waiting on me / waiting on someone else |
 | `*` / `%` (or Shift+`i` / `p`), `b` or `~` | toggle important / in progress; ongoing (`~`) |
@@ -137,7 +149,7 @@ Press `?` in the app for the list (Escape closes it). Every command is also writ
 | `s` or `&` | on a task: add a note; in triage, on an unmarked line: mark as a note |
 | Tab / Shift+Tab | make a subtask of the task above / move up a level (on a `•` subtask already at its parent's indentation, Shift+Tab removes the `•`) |
 | `n`, `m` | add a task (search first) / create a task straight away |
-| Option+`n` | make a new list |
+| Command+`n` / Shift+Command+`n` (app) | new task in the current list / new list. Option+`n` also makes a new list |
 | Delete / Backspace | in a list: off the list; in a list that keeps its tasks in a file, or elsewhere: delete the task (`$` in the file) |
 | Shift+`n` | in a list: add a note that is not a task |
 | Shift+`o` | in a list: sort |
@@ -158,7 +170,7 @@ Press `?` in the app for the list (Escape closes it). Every command is also writ
 | `g`, Option+Up / Down | in a list: pick up and reorder with arrows, or move one place |
 | `1`–`9`, `0`, `-`, `=` | switch view (1 open, 2 file, 3 group, 4 schedule, 5 waiting on me, 6 waiting on others, 7 important, 8 in progress, 9 completed, 0 triage, minus My list, equals All lists; other lists via `[` `]` or the View menu) |
 | Shift+`d` | Recently added: the last 15 tasks added, newest first, open and done, however they were added (in the app, by an AI chat through the API, or by editing a file while plaintasks runs). Each row says when, for example "Added today at 2:14 pm". Times are kept in `state.json`, not in your files; renaming or moving a task keeps its time |
-| `v` | jump to the view menu |
+| `v` | jump to the lists panel |
 | `c` or `h` | show / hide completed |
 | `/` | search |
 | `r` | rescan now |

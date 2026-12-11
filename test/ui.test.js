@@ -62,6 +62,20 @@ async function waitFor(fn, what) {
   throw new Error(`Timed out waiting for ${typeof what === "function" ? what() : what}`);
 }
 
+function curView(doc) {
+  const tab = doc.querySelector('#tabs [aria-current]');
+  const side = doc.querySelector('#side-tree [aria-current]');
+  return side && side.dataset.nav.startsWith('view:') ? side.dataset.nav.slice(5) : tab ? tab.dataset.nav : '';
+}
+
+async function openMenu(win, target, what) {
+  const doc = win.document;
+  key(win, target, 'Enter');
+  await waitFor(() => !doc.getElementById('inspector').hidden, `inspector ${what}`);
+  doc.getElementById('insp-more').click();
+  await waitFor(() => doc.getElementById('actions-dialog').hasAttribute('open'), what);
+}
+
 function key(win, target, k) {
   target.dispatchEvent(new win.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
 }
@@ -131,11 +145,11 @@ test('shift+d opens Recently added: the new task is read with when it was added,
     const doc = window.document;
     await waitFor(() => doc.querySelectorAll('[role=option]').length > 0, 'items');
     key(window, doc.querySelector('[role=option]'), 'D');
-    await waitFor(() => doc.getElementById('view').value === 'recent' && doc.querySelectorAll('[role=option]').length === 1, 'recent view');
+    await waitFor(() => curView(doc) === 'recent' && doc.querySelectorAll('[role=option]').length === 1, 'recent view');
     const row = doc.querySelector('[role=option]');
     assert.match(row.textContent, /fresh task/);
     assert.match(row.textContent, /Added today at 9 am/);
-    assert.ok(Array.from(doc.getElementById('view').options).some((o) => /^Recently added/.test(o.textContent)));
+    assert.ok(Array.from(doc.querySelectorAll('#side-tree button')).some((b) => /^Recently added/.test(b.textContent)));
     key(window, row, 'x');
     await waitFor(() => /\+@ fresh task/.test(fs.readFileSync(path.join(env.notes, 'a.txt'), 'utf8')), 'done');
     window.eval(axe.source);
@@ -330,9 +344,7 @@ test('e renames a task and edits its notes; Enter on a note row opens the box at
     key(window, doc.activeElement, 'ArrowDown');
     key(window, doc.activeElement, 'ArrowDown');
     key(window, doc.activeElement, 'Enter');
-    await waitFor(() => doc.getElementById('edit-dialog').hasAttribute('open'), 'edit from note row');
-    assert.equal(doc.activeElement, doc.getElementById('edit-note-1'));
-    key(window, doc.activeElement, 'Escape');
+    await waitFor(() => doc.activeElement === doc.getElementById('pn-1'), 'note field in the notes pane');
     await new Promise((r) => setTimeout(r, 300));
     window.close();
   } finally {
@@ -361,7 +373,7 @@ test('i reads details, shift+i marks important, shift+s shows subtasks even when
     await waitFor(() => /lone has no subtasks/.test(live()), 'no subtasks');
     assert.ok(!doc.getElementById('sub-dialog').hasAttribute('open'));
 
-    window.eval("document.getElementById('view').value = 'important'; document.getElementById('view').dispatchEvent(new Event('change'))");
+    doc.querySelector('[data-nav="view:important"]').click();
     await waitFor(() => rows().length === 1 && /parent/.test(rows()[0].textContent), 'important view shows only the parent');
     key(window, rows()[0], 'S');
     await waitFor(() => doc.getElementById('sub-dialog').hasAttribute('open'), 'subtasks dialog');
@@ -715,6 +727,8 @@ test('the Enter menu offers Keep out of Jira and Sync to Jira again (passes axe)
     await waitFor(() => rows().length === 2, 'items');
 
     key(window, doc.activeElement, 'Enter');
+    await waitFor(() => doc.getElementById('inspector').offsetParent !== null || !doc.getElementById('inspector').hidden, 'inspector');
+    doc.getElementById('insp-more').click();
     await waitFor(() => doc.getElementById('actions-dialog').hasAttribute('open'), 'menu');
     const r = await window.axe.run(doc.getElementById('actions-dialog'), { rules: { 'color-contrast': { enabled: false }, region: { enabled: false } } });
     assert.equal(r.violations.length, 0, r.violations.map((v) => v.id).join());
@@ -726,14 +740,12 @@ test('the Enter menu offers Keep out of Jira and Sync to Jira again (passes axe)
     key(window, rows()[0], 'ArrowDown');
     key(window, doc.activeElement, 'i');
     await waitFor(() => /Not synced to Jira \(jira:skip, inherited from parent: admin\)/.test(live()), 'details');
-    key(window, doc.activeElement, 'Enter');
-    await waitFor(() => doc.getElementById('actions-dialog').hasAttribute('open'), 'menu 2');
+    await openMenu(window, doc.activeElement, 'menu 2');
     assert.ok(!menuButton('Keep out of Jira') && !menuButton('Sync to Jira again'), 'an inherited skip is changed on the line that holds it');
     doc.getElementById('actions-close').click();
     await waitFor(() => !doc.getElementById('actions-dialog').hasAttribute('open'), 'closed');
     rows()[0].focus();
-    key(window, rows()[0], 'Enter');
-    await waitFor(() => doc.getElementById('actions-dialog').hasAttribute('open'), 'menu 3');
+    await openMenu(window, rows()[0], 'menu 3');
     menuButton('Sync to Jira again').click();
     await waitFor(() => /Syncs to Jira again/.test(live()), 'synced again');
     assert.equal(file(), '@ admin\n\t@ expenses\n');
@@ -754,6 +766,8 @@ test('j sends a main task to Jira and back, the Enter menu labels follow, and su
     await waitFor(() => rows().length === 2, 'items');
 
     key(window, doc.activeElement, 'Enter');
+    await waitFor(() => doc.getElementById('inspector').offsetParent !== null || !doc.getElementById('inspector').hidden, 'inspector');
+    doc.getElementById('insp-more').click();
     await waitFor(() => doc.getElementById('actions-dialog').hasAttribute('open'), 'menu');
     assert.ok(menuButton('Send to Jira (j)') && menuButton('Jira: link, status, create'));
     doc.getElementById('actions-close').click();
@@ -764,8 +778,7 @@ test('j sends a main task to Jira and back, the Enter menu labels follow, and su
     assert.equal(file(), '@ admin jira:yes\n\t@ expenses\n');
 
     await waitFor(() => rows().length === 2 && doc.activeElement === rows()[0], 'focus back');
-    key(window, rows()[0], 'Enter');
-    await waitFor(() => doc.getElementById('actions-dialog').hasAttribute('open'), 'menu 2');
+    await openMenu(window, rows()[0], 'menu 2');
     assert.ok(menuButton("Don't send to Jira (j)"));
     doc.getElementById('actions-close').click();
     await waitFor(() => !doc.getElementById('actions-dialog').hasAttribute('open'), 'closed 2');
@@ -860,7 +873,7 @@ test('the new task box lists every option under headings (passes axe), starts fr
     await waitFor(() => rows().length >= 2, 'items');
 
     key(window, doc.activeElement, '7');
-    await waitFor(() => doc.getElementById('view').value === 'important', 'important view');
+    await waitFor(() => curView(doc) === 'important', 'important view');
     key(window, doc.activeElement, 'm');
     await waitFor(() => doc.getElementById('newtask-dialog').hasAttribute('open') && doc.getElementById('nt-blockers').children.length === 2 && doc.getElementById('nt-buckets').children.length === 1, 'dialog with choices');
     const heads = [...doc.getElementById('newtask-dialog').querySelectorAll('h3')].map((h) => h.textContent);
@@ -877,7 +890,7 @@ test('the new task box lists every option under headings (passes axe), starts fr
     assert.match(fs.readFileSync(master, 'utf8'), /^@\* plain one start:2026-11-16\n?$/m);
 
     key(window, doc.activeElement, '1');
-    await waitFor(() => doc.getElementById('view').value === 'open', 'open view');
+    await waitFor(() => curView(doc) === 'open', 'open view');
     key(window, doc.activeElement, 'm');
     await waitFor(() => doc.getElementById('newtask-dialog').hasAttribute('open') && doc.getElementById('nt-blockers').children.length > 0, 'dialog again');
     assert.equal(doc.getElementById('nt-important').checked, false, 'defaults reset');
@@ -893,6 +906,64 @@ test('the new task box lists every option under headings (passes axe), starts fr
     const text = fs.readFileSync(master, 'utf8');
     assert.match(text, /^@> everything start:2026-11-16 due:2026-11-20 14:00 p:high jira:skip goal:partners$/m);
     assert.match(text, /\[2026-11-16\] ping Wayne/);
+  } finally {
+    await env.close();
+  }
+});
+
+test('app layout: sidebar, tabs, details and notes panes pass axe; Enter opens details, edits save, a list scopes the tabs', async () => {
+  const env = await boot({ 'a.txt': '@ alpha due:2026-12-01\n\tfirst note\n@ beta\n@ gamma\n' });
+  try {
+    const created = await env.app.action({ op: 'listCreate', value: { name: 'Clients', folder: 'Work' } });
+    const res = await env.app.action({ id: env.app.view({ view: 'open', q: '', showCompleted: false }).items.find((i) => i.text === 'beta').id, op: 'listToggle', list: created.listId });
+    const { window } = await openPage(env);
+    const doc = window.document;
+    const live = () => doc.getElementById('live').textContent;
+    const rows = () => [...doc.querySelectorAll('[role=option]')];
+    window.eval(axe.source);
+    await waitFor(() => rows().length === 3, 'items');
+
+    const opts = { rules: { 'color-contrast': { enabled: false }, region: { enabled: false } } };
+    for (const id of ['sidebar', 'tabs']) {
+      const r = await window.axe.run(doc.getElementById(id), opts);
+      assert.equal(r.violations.length, 0, `${id}: ${r.violations.map((v) => v.id).join()}`);
+    }
+    const nav = (k) => doc.querySelector(`[data-nav="${k}"]`);
+    assert.equal(nav('all').getAttribute('aria-current'), 'true');
+    assert.equal(doc.querySelector('#tabs [aria-current]').dataset.nav, 'open');
+    assert.equal(nav('folder:list:Work').getAttribute('aria-expanded'), 'true');
+    nav('folder:list:Work').click();
+    assert.equal(nav('folder:list:Work').getAttribute('aria-expanded'), 'false');
+    nav('folder:list:Work').click();
+
+    nav(`list:${created.listId}`).click();
+    await waitFor(() => rows().length === 1 && /beta/.test(rows()[0].textContent), 'list scope');
+    assert.equal(nav(`list:${created.listId}`).getAttribute('aria-current'), 'true');
+    assert.match(doc.querySelector('[data-nav="open"]').textContent, /Open \(1\)/);
+    nav('all').click();
+    await waitFor(() => rows().length === 3, 'all tasks again');
+
+    key(window, rows()[0], 'Enter');
+    await waitFor(() => !doc.getElementById('inspector').hidden && doc.activeElement === doc.getElementById('insp-text'), 'details');
+    assert.equal(doc.getElementById('insp-text').value, 'alpha');
+    assert.equal(doc.getElementById('insp-due').value, '2026-12-01');
+    await waitFor(() => !doc.getElementById('notes-pane').hidden && doc.getElementById('pn-0').value === 'first note', 'notes pane');
+    for (const id of ['inspector', 'notes-pane']) {
+      const r = await window.axe.run(doc.getElementById(id), opts);
+      assert.equal(r.violations.length, 0, `${id}: ${r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' | ')}`).join('\n')}`);
+    }
+
+    doc.getElementById('insp-text').value = 'alpha renamed';
+    doc.getElementById('insp-text').dispatchEvent(new window.Event('change', { bubbles: true }));
+    await waitFor(() => /^@ alpha renamed/m.test(fs.readFileSync(path.join(env.notes, 'a.txt'), 'utf8')), 'renamed in file');
+    doc.getElementById('insp-important').click();
+    await waitFor(() => /^@\* alpha renamed/m.test(fs.readFileSync(path.join(env.notes, 'a.txt'), 'utf8')), 'important in file');
+
+    doc.getElementById('notes-new').value = 'second note';
+    doc.getElementById('notes-add').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => /second note/.test(fs.readFileSync(path.join(env.notes, 'a.txt'), 'utf8')), 'note added');
+    assert.ok(live());
+    window.close();
   } finally {
     await env.close();
   }

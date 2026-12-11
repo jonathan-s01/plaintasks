@@ -153,6 +153,7 @@ const MORE_VIEWS = [
 
 function buildMenu() {
   const viewItem = ([label, key]) => ({ label, click: () => press(key) });
+  const numbered = ([label, key]) => ({ label, accelerator: `Command+${key}`, click: () => press(key) });
   const template = [
     {
       label: app.name,
@@ -173,9 +174,9 @@ function buildMenu() {
     {
       label: 'File',
       submenu: [
-        { label: 'New Task…', accelerator: 'Command+N', click: () => press('n') },
-        { label: 'New Task Without Searching…', accelerator: 'Command+Shift+N', click: () => press('m') },
-        { label: 'New List…', accelerator: 'Command+Option+N', click: () => run(`${goHome()} document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyN', altKey: true, bubbles: true, cancelable: true }));`) },
+        { label: 'New Task…', accelerator: 'Command+N', click: () => press('m') },
+        { label: 'New List…', accelerator: 'Command+Shift+N', click: () => run(`${goHome()} document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyN', altKey: true, bubbles: true, cancelable: true }));`) },
+        { label: 'Find or Add Task…', accelerator: 'Command+Option+N', click: () => press('n') },
         { type: 'separator' },
         { label: 'Sync with Jira…', accelerator: 'Command+J', click: () => click('sync-btn') },
         { label: 'Manage Lists…', click: () => click('manage-btn') },
@@ -204,13 +205,17 @@ function buildMenu() {
     {
       label: 'View',
       submenu: [
-        ...VIEWS.map(viewItem),
+        ...VIEWS.map(numbered),
         { type: 'separator' },
         ...MORE_VIEWS.map(viewItem),
         { type: 'separator' },
         { label: 'Show or Hide Completed', accelerator: 'Command+Shift+H', click: () => click('toggle-completed') },
         { type: 'separator' },
-        { role: 'resetZoom' },
+        { label: 'Show or Hide Sidebar', accelerator: 'Command+Option+S', click: () => click('toggle-sidebar') },
+        { label: 'Show or Hide Details', accelerator: 'Command+Option+I', click: () => click('toggle-inspector') },
+        { label: 'Show or Hide Notes', accelerator: 'Command+Option+B', click: () => click('toggle-notes') },
+        { type: 'separator' },
+        { role: 'resetZoom', accelerator: 'Command+Option+0' },
         { role: 'zoomIn' },
         { role: 'zoomOut' },
         { type: 'separator' },
@@ -236,7 +241,7 @@ function buildTray() {
   tray.setToolTip('plaintasks');
   const menu = () => Menu.buildFromTemplate([
     { label: 'Show plaintasks', click: showWindow },
-    { label: 'New Task…', click: () => press('n') },
+    { label: 'New Task…', click: () => press('m') },
     { type: 'separator' },
     {
       label: 'Open at Login',

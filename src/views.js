@@ -354,7 +354,7 @@ function buildHierarchy(index, ctx, groupKeyOf) {
     out.push(describe(t, today, level, { hasChildren: kids.length > 0, hideGroup }));
     for (const k of kids) emit(k, level + 1, out, hideGroup);
   };
-  const roots = index.tasks.filter((t) => t.parentId === null && include(t));
+  const roots = index.tasks.filter((t) => (t.parentId === null || !byId.has(t.parentId)) && include(t));
   if (!groupKeyOf) {
     const out = [];
     for (const r of roots) emit(r, 1, out, false);
@@ -388,6 +388,25 @@ function buildHierarchy(index, ctx, groupKeyOf) {
   return out;
 }
 
+/** Views that are lenses on a set of tasks, so they can be limited to the tasks on one list. */
+const LENSES = ['open', 'file', 'group', 'schedule', 'completed', 'due', 'waitingMe', 'waitingOthers', 'important', 'inProgress'];
+
+/** The index limited to the tasks on one list (subtasks that are not on it drop out), or the index itself when there is no such list. */
+function scopeIndex(index, state, scope) {
+  if (!scope || !(state.lists || []).some((l) => l.id === scope)) return index;
+  const ids = new Set(listTasks(index, state, scope).filter((t) => t.kind === 'task').map((t) => t.id));
+  return Object.create(index, { tasks: { value: index.tasks.filter((t) => ids.has(t.id)) } });
+}
+
+/** Task counts for the lens views within one list. */
+function lensCounts(index, state, scope, today = new Date()) {
+  const scoped = scopeIndex(index, state, scope);
+  const preds = predicates(today);
+  const counts = {};
+  for (const id of LENSES) counts[id] = id === 'schedule' ? scheduled(scoped, today).length : scoped.tasks.filter((t) => (id === 'completed' ? preds.completed(t) : !t.flags.done && preds[id](t))).length;
+  return counts;
+}
+
 function buildView(index, state, opts = {}) {
   const today = opts.today || new Date();
   let sortedBy = null;
@@ -399,6 +418,7 @@ function buildView(index, state, opts = {}) {
   const match = matcher(opts.q);
   const showCompleted = !!opts.showCompleted;
   const ctx = { today, showCompleted, match };
+  const lens = LENSES.includes(view) ? scopeIndex(index, state, opts.scope) : index;
   let items;
 
   if (view === 'triage') {
@@ -551,7 +571,7 @@ function buildView(index, state, opts = {}) {
     }
   } else if (view === 'schedule') {
     const byId = new Map(index.tasks.map((t) => [t.id, t]));
-    const all = scheduled(index, today).filter((e) => match(e.t));
+    const all = scheduled(lens, today).filter((e) => match(e.t));
     items = [];
     for (const label of ['Overdue', 'Today', 'This week', 'Later']) {
       const here = all.filter((e) => scheduleBucket(e.iso, today) === label);
@@ -585,14 +605,14 @@ function buildView(index, state, opts = {}) {
       if (items[i + 1] && items[i + 1].level > it.level) it.hasChildren = true;
     });
   } else if (view === 'open') {
-    items = buildHierarchy(index, ctx, null);
+    items = buildHierarchy(lens, ctx, null);
   } else if (view === 'file') {
-    items = buildHierarchy(index, ctx, (t) => ({ key: t.filePath, label: t.fileLabel, file: t.file, typeWord: 'list' }));
+    items = buildHierarchy(lens, ctx, (t) => ({ key: t.filePath, label: t.fileLabel, file: t.file, typeWord: 'list' }));
     items.forEach((i) => {
       if (i.type === 'task') i.meta = i.meta.filter((m) => !m.startsWith('List '));
     });
   } else if (view === 'group') {
-    items = buildHierarchy(index, ctx, (t) => ({ key: t.group.toLowerCase(), label: t.group || 'No group', typeWord: 'group' }));
+    items = buildHierarchy(lens, ctx, (t) => ({ key: t.group.toLowerCase(), label: t.group || 'No group', typeWord: 'group' }));
   } else if (view === 'recent') {
     const at = state.addedAt || {};
     const byId = new Map(index.tasks.map((t) => [t.id, t]));
@@ -605,7 +625,7 @@ function buildView(index, state, opts = {}) {
     summary = 'newest first, open and done';
   } else {
     const pred = predicates(today)[view];
-    let list = index.tasks.filter((t) => pred(t) && match(t) && (view === 'completed' || showCompleted || !t.flags.done));
+    let list = lens.tasks.filter((t) => pred(t) && match(t) && (view === 'completed' || showCompleted || !t.flags.done));
     if (view === 'due') list = [...list].sort((a, b) => a.due.localeCompare(b.due) || a.fileLabel.localeCompare(b.fileLabel) || a.line - b.line);
     if (view === 'completed') list = [...list].sort((a, b) => (b.doneDate || '').localeCompare(a.doneDate || ''));
     const byId = new Map(index.tasks.map((t) => [t.id, t]));
@@ -645,7 +665,8 @@ function buildView(index, state, opts = {}) {
   }
   if (def.isList) sortedBy = (state.lists || []).find((l) => l.id === view.slice(5)).sort || 'manual';
   const count = view === 'questions' ? new Set(items.filter((i) => i.type === 'task').map((i) => i.id.split('@')[0])).size : view === 'triage' ? items.filter((i) => i.type === 'unmarked' && !i.known).length : items.filter((i) => i.type === 'task' || i.type === 'unmarked').length;
-  return { view, title: def.title, items, count: view === 'lists' ? (state.lists || []).length : count, empty: def.empty || 'No open tasks.', rev: index.rev, sortedBy, summary, isList: !!def.isList };
+  const scopeList = lens !== index ? (state.lists || []).find((l) => l.id === opts.scope) : null;
+  return { view, scope: scopeList ? scopeList.id : '', title: scopeList ? `${def.title} on ${scopeList.name}` : def.title, items, count: view === 'lists' ? (state.lists || []).length : count, empty: def.empty || 'No open tasks.', rev: index.rev, sortedBy, summary, isList: !!def.isList };
 }
 
 /** Every subtask under one task, nested, whatever the current view hides. Null when the task is gone. */
@@ -665,4 +686,4 @@ function subtasksOf(index, id, today = new Date()) {
   return { title: `Subtasks of ${root.text}`, items, count: items.length };
 }
 
-module.exports = { isQuestion, askText, jiraSkipText, subtasksOf, heldBack, listTasks, fileBacked, isOnList, allViews, VIEWS, buildView, viewCounts, describe, matcher, untriaged, DUE_SOON_DAYS };
+module.exports = { isQuestion, askText, jiraSkipText, subtasksOf, heldBack, listTasks, fileBacked, isOnList, allViews, VIEWS, buildView, viewCounts, lensCounts, describe, matcher, untriaged, DUE_SOON_DAYS };

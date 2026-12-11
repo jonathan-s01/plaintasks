@@ -95,9 +95,9 @@ function createServer(app, { token = crypto.randomBytes(24).toString('hex') } = 
           req.on('close', () => clients.delete(res));
           return undefined;
         case '/api/summary':
-          return send(res, 200, app.summary());
+          return send(res, 200, app.summary(q.get('scope') || ''));
         case '/api/view':
-          return send(res, 200, app.view({ view: q.get('view'), q: q.get('q') || '', showCompleted: q.get('completed') === '1', changedOnly: q.get('changed') === '1' }));
+          return send(res, 200, app.view({ view: q.get('view'), q: q.get('q') || '', showCompleted: q.get('completed') === '1', scope: q.get('scope') || '', changedOnly: q.get('changed') === '1' }));
         case '/api/search':
           return send(res, 200, app.searchTasks(q.get('q') || ''));
         case '/api/subtasks':

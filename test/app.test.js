@@ -277,3 +277,17 @@ test('the session token survives restarts so open pages keep saving', () => {
   assert.match(first, /^[0-9a-f]{48}$/);
   assert.equal(require('../src/config').sessionToken(dir), first);
 });
+
+test('scope limits the tab views and their counts to one list, and keeps a subtask whose parent is elsewhere', async () => {
+  const { app } = setup({ 'a.txt': '@ alpha\n\t@ alpha child\n@ beta\n@ gamma\n' });
+  const byText = (t) => items(app).find((i) => i.text === t);
+  const res = await app.action({ id: byText('alpha child').id, op: 'listSet', value: { ids: [], newName: 'Work' } });
+  const work = res.listId;
+  await app.action({ id: byText('beta').id, op: 'listToggle', list: work });
+
+  assert.deepEqual(items(app, 'open', { scope: work }).map((i) => i.text).sort(), ['alpha child', 'beta']);
+  assert.equal(items(app, 'open').length, 4);
+  assert.equal(app.summary(work).lensCounts.open, 2);
+  assert.equal(app.summary('').lensCounts.open, 4);
+  assert.match(app.view({ view: 'open', q: '', showCompleted: false, scope: work }).title, /on Work/);
+});

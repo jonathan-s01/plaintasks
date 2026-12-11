@@ -8,38 +8,117 @@
   <title>plaintasks</title>
   <link rel="stylesheet" href="/style.css">
 </head>
-<body>
+<body class="app">
   <a class="skip" href="#list-heading">Skip to task list</a>
-  <header>
+  <header class="toolbar">
     <h1>plaintasks</h1>
-    <div class="controls">
-      <div class="field">
-        <label for="view">View</label>
-        <select id="view"></select>
-      </div>
-      <div class="field">
-        <label for="search">Search</label>
-        <input id="search" type="search" autocomplete="off" spellcheck="false" aria-describedby="search-hint">
-        <span id="search-hint" class="hint">Press slash to jump here. Escape returns to the list.</span>
-      </div>
+    <div class="field search-field">
+      <label for="search">Search</label>
+      <input id="search" type="search" autocomplete="off" spellcheck="false" aria-describedby="search-hint">
+      <span id="search-hint" class="hint sr-only">Press slash to jump here. Escape returns to the list.</span>
+    </div>
+    <div class="toolbar-buttons">
+      <button id="toggle-sidebar" type="button" aria-pressed="true" aria-controls="sidebar">Lists panel</button>
+      <button id="toggle-inspector" type="button" aria-pressed="false" aria-controls="inspector">Details panel</button>
+      <button id="toggle-notes" type="button" aria-pressed="false" aria-controls="notes-pane">Notes panel</button>
       <button id="toggle-completed" type="button" aria-pressed="false">Show completed</button>
       <button id="manage-btn" type="button">Manage lists</button>
       <button id="sync-btn" type="button">Sync with Jira</button>
       <button id="ai-btn" type="button">AI instructions</button>
       <button id="help-btn" type="button">Keyboard shortcuts</button>
-      <a href="/setup">Settings</a>
+      <a href="/setup" class="button">Settings</a>
     </div>
   </header>
+  <nav id="tabs" class="tabs" aria-label="Views of the selected list"></nav>
 
-  <main>
-    <h2 id="list-heading" tabindex="-1">Loading</h2>
-    <p id="list-status"></p>
-    <p id="grab-status" class="grab-status" hidden></p>
-    <div id="tree-wrap">
-      <div id="tree"></div>
-      <p id="empty" tabindex="-1" hidden></p>
+  <div class="panes">
+    <nav id="sidebar" class="sidebar" aria-label="Lists">
+      <ul id="side-tree" class="plain side-tree"></ul>
+    </nav>
+
+    <div class="center">
+      <main>
+        <h2 id="list-heading" tabindex="-1">Loading</h2>
+        <p id="list-status"></p>
+        <p id="grab-status" class="grab-status" hidden></p>
+        <div id="tree-wrap">
+          <div id="tree"></div>
+          <p id="empty" tabindex="-1" hidden></p>
+        </div>
+      </main>
+
+      <section id="notes-pane" class="notes-pane" aria-labelledby="notes-title" hidden>
+        <h2 id="notes-title" tabindex="-1">Notes</h2>
+        <p id="notes-task" class="hint"></p>
+        <div id="notes-list"></div>
+        <form id="notes-add" autocomplete="off">
+          <label for="notes-new">Add a note</label>
+          <div class="row">
+            <input id="notes-new" type="text" spellcheck="true">
+            <button type="submit">Add note</button>
+          </div>
+        </form>
+        <p id="notes-error" class="error" role="alert"></p>
+      </section>
     </div>
-  </main>
+
+    <aside id="inspector" class="inspector" aria-labelledby="inspector-title" hidden>
+      <h2 id="inspector-title" tabindex="-1">Details</h2>
+      <p id="insp-empty">Select a task and press Enter to see and change its details here.</p>
+      <p id="insp-readonly" hidden></p>
+      <p id="insp-more-wrap" hidden><button type="button" id="insp-more-other">Actions for this line</button></p>
+      <form id="insp-form" autocomplete="off" hidden>
+        <label for="insp-text">Task</label>
+        <input id="insp-text" type="text" spellcheck="true">
+        <fieldset>
+          <legend>Status</legend>
+          <div class="row"><input type="checkbox" id="insp-done"><label for="insp-done">Done</label></div>
+          <div class="row"><input type="checkbox" id="insp-inProgress"><label for="insp-inProgress">In progress</label></div>
+          <div class="row"><input type="checkbox" id="insp-ongoing"><label for="insp-ongoing">Ongoing</label></div>
+          <div class="row"><input type="checkbox" id="insp-waitingOnMe"><label for="insp-waitingOnMe">Waiting on me</label></div>
+          <div class="row"><input type="checkbox" id="insp-waitingOnOthers"><label for="insp-waitingOnOthers">Waiting on someone else</label></div>
+          <div class="row"><input type="checkbox" id="insp-important"><label for="insp-important">Important</label></div>
+          <div class="row"><input type="checkbox" id="insp-question"><label for="insp-question">Open question</label></div>
+          <div class="row"><input type="checkbox" id="insp-today"><label for="insp-today">Picked for My Day</label></div>
+        </fieldset>
+        <label for="insp-priority">Priority</label>
+        <select id="insp-priority">
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+        </select>
+        <label for="insp-due">Due date</label>
+        <input id="insp-due" type="text" spellcheck="false" aria-describedby="insp-date-hint">
+        <label for="insp-checkin">Check-in date</label>
+        <input id="insp-checkin" type="text" spellcheck="false" aria-describedby="insp-date-hint">
+        <p id="insp-date-hint" class="hint">Examples: fri, nov 20, +3d, 2026-11-20, fri 2pm. Empty clears it. Enter or leaving the field saves.</p>
+        <fieldset id="insp-lists">
+          <legend>On lists</legend>
+          <div id="insp-lists-choices"></div>
+        </fieldset>
+        <h3 id="insp-h-links">Buckets and blockers</h3>
+        <p><button type="button" id="insp-buckets-btn">Choose buckets</button></p>
+        <p id="insp-blockers"></p>
+        <p><button type="button" id="insp-blockers-btn">Blocked by other tasks</button></p>
+        <h3 id="insp-h-jira">Jira</h3>
+        <label for="insp-jira">Issue key</label>
+        <input id="insp-jira" type="text" spellcheck="false" aria-describedby="insp-jira-hint">
+        <p id="insp-jira-hint" class="hint">Enter or leaving the field links the issue. Empty removes the link.</p>
+        <div class="row" id="insp-jiraYes-row"><input type="checkbox" id="insp-jiraYes"><label for="insp-jiraYes">Send to Jira on the next sync</label></div>
+        <div class="row" id="insp-jiraSkip-row"><input type="checkbox" id="insp-jiraSkip"><label for="insp-jiraSkip">Keep out of Jira</label></div>
+        <p><button type="button" id="insp-jira-more">Jira status and create</button></p>
+        <h3 id="insp-h-where">Where it is</h3>
+        <p id="insp-where"></p>
+        <p class="row">
+          <button type="button" id="insp-subtasks">Show subtasks</button>
+          <button type="button" id="insp-open">Open source file</button>
+          <button type="button" id="insp-more">More actions</button>
+        </p>
+        <p id="insp-error" class="error" role="alert"></p>
+      </form>
+      <p><button type="button" id="insp-close">Close details</button></p>
+    </aside>
+  </div>
 
   <div id="live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="alert" class="sr-only" role="alert"></div>
@@ -376,7 +455,7 @@
         <tr><th scope="row">Page Up, Page Down</th><td>Move ten items</td></tr>
         <tr><th scope="row">Right</th><td>Expand subtasks, or move to the first subtask</td></tr>
         <tr><th scope="row">Left</th><td>Collapse subtasks, or move to the parent</td></tr>
-        <tr><th scope="row">Enter</th><td>Open the actions menu for the item, which starts with its full details (or expand and collapse a group). Rows read the name, then the status.</td></tr>
+        <tr><th scope="row">Enter</th><td>On a task, open the details panel and move to its name; every field is editable and saves when you leave it or press Enter, and More actions opens the full menu. On a group, expand or collapse it; on a list in the lists panel, open it. Escape in a panel returns to the tasks. Rows read the name, then the status.</td></tr>
         <tr><th scope="row">plus, x</th><td>Toggle done (a done task gets done: and today's date)</td></tr>
         <tr><th scope="row">plus, greater than, less than, percent, asterisk</th><td>When these turn a status on, a box asks for an optional note, for example who you are waiting on. Enter with nothing typed sets the status without a note. The note is saved under the task and shows when it is expanded. The letters x, w, p, i and b set the status straight away</td></tr>
         <tr><th scope="row">greater than, w</th><td>Toggle waiting on someone else</td></tr>
@@ -402,7 +481,7 @@
         <tr><th scope="row">s or &amp;</th><td>On a task: add a note to it, below its other notes in the file. On an unmarked line in triage: mark it as a note by writing "&amp; " in front of it in the file; it attaches to the task above. In a file, any line starting with &amp; is a note of the nearest task above it. Shift and s marks every remaining line in the file as a note</td></tr>
         <tr><th scope="row">Enter</th><td>Menu with every action, including converting a task to a note</td></tr>
         <tr><th scope="row">n</th><td>Add a task: type to search the tasks you have, pick one to add to a list, or choose Create new task. In triage, n goes to the next file</td></tr>
-        <tr><th scope="row">Option and n</th><td>Make a new list</td></tr>
+        <tr><th scope="row">Option and n</th><td>Make a new list. In the app, Command and n is a new task in the current list and Shift and Command and n is a new list</td></tr>
         <tr><th scope="row">Delete or Backspace</th><td>In a list: take the item off that list. In a list that keeps its tasks in a file, and in any other view, including triage: delete the task and its subtasks. The text stays in the file with a dollar sign at the start, and the app stops showing it. u undoes it</td></tr>
         <tr><th scope="row">Right arrow, Left arrow</th><td>Expand or collapse a task to show its notes and subtasks. Tasks with notes start collapsed</td></tr>
         <tr><th scope="row">m</th><td>Create a new task straight away, without searching. The box lists every option under headings; Enter in the name field creates it with the defaults. In the name you can also type options after semicolons, for example: call sam; &gt; wayne; due oct 14 2027; pri h; *; inprogress</td></tr>
@@ -425,7 +504,7 @@
         <tr><th scope="row">f</th><td>Triage: show only files not yet reviewed or changed since review</td></tr>
         <tr><th scope="row">shift and r</th><td>Triage: mark the whole file as reviewed</td></tr>
         <tr><th scope="row">1 to 9, 0</th><td>Switch view: 1 all open, 2 by file, 3 by group, 4 schedule, 5 waiting on me, 6 waiting on others, 7 important, 8 in progress, 9 completed, 0 triage</td></tr>
-        <tr><th scope="row">v</th><td>Jump to the view menu</td></tr>
+        <tr><th scope="row">v</th><td>Jump to the lists panel. Up, Down, Left and Right move and expand; Enter opens a list. The tabs above choose how the list is shown. The toolbar buttons Lists panel, Details panel and Notes panel show and hide the panes; in the app, Option and Command and s, i and b do too</td></tr>
         <tr><th scope="row">c or h</th><td>Show or hide completed tasks</td></tr>
         <tr><th scope="row">slash</th><td>Jump to search</td></tr>
         <tr><th scope="row">r</th><td>Rescan the files now</td></tr>

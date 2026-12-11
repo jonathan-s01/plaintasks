@@ -27,6 +27,8 @@
 
   const st = {
     view: store.get('view', 'open'),
+    // The list the tabs look at ('' is every list). It stays when a smart list is shown, so the tabs return to it.
+    scope: store.get('scope', ''),
     q: '',
     showCompleted: store.get('completed', '0') === '1',
     model: null,
@@ -71,18 +73,221 @@
   // ---------- data ----------
 
   async function loadSummary() {
-    st.summary = await api('/api/summary');
-    const select = $('view');
-    if ([...select.options].map((o) => o.value).join() !== st.summary.views.map((v) => v.id).join()) {
-      select.replaceChildren(...st.summary.views.map((v) => el('option', { value: v.id })));
-    }
-    for (const v of st.summary.views) {
-      const opt = [...select.options].find((o) => o.value === v.id);
-      opt.textContent = `${v.title} (${v.count})`;
-    }
-    select.value = st.view;
+    st.summary = await api(`/api/summary?scope=${encodeURIComponent(st.scope)}`);
+    renderNav();
     const problems = st.summary.problems.length;
     return problems;
+  }
+
+  // ---------- sidebar and tabs ----------
+
+  // The tabs are lenses on the selected list; everything else is a place in the sidebar. Keys 1 to 0 keep their numbers either way.
+  const TABS = [
+    { view: 'open', label: 'Open', key: '1' },
+    { view: 'file', label: 'By file', key: '2' },
+    { view: 'group', label: 'By group', key: '3' },
+    { view: 'schedule', label: 'Schedule', key: '4' },
+    { view: 'completed', label: 'Completed', key: '9' },
+  ];
+  const TAB_VIEWS = TABS.map((t) => t.view);
+  const SMART = [
+    { view: 'myday', label: 'My Day', key: 'Shift+T' },
+    { view: 'next', label: 'Next actions', key: 'Shift+A' },
+    { view: 'waitingMe', label: 'Waiting on me', key: '5' },
+    { view: 'waitingOthers', label: 'Waiting on others', key: '6' },
+    { view: 'important', label: 'Important', key: '7' },
+    { view: 'inProgress', label: 'In progress', key: '8' },
+    { view: 'questions', label: 'Open questions', key: 'Shift+Q' },
+    { view: 'due', label: 'Due soon', key: '' },
+    { view: 'recent', label: 'Recently added', key: 'Shift+D' },
+    { view: 'buckets', label: 'Buckets', key: 'Shift+G' },
+    { view: 'triage', label: 'Triage', key: '0' },
+  ];
+  const closedFolders = (() => {
+    try {
+      return new Set(JSON.parse(store.get('sidefolders', '[]')));
+    } catch {
+      return new Set();
+    }
+  })();
+  const sideBox = $('side-tree');
+
+  const viewCount = (id) => {
+    const v = st.summary.views.find((x) => x.id === id);
+    return v ? v.count : 0;
+  };
+
+  function sideItem(attrs, label, count, depth) {
+    const btn = el('button', { type: 'button', class: `side-item${attrs.folder ? ' folder' : ''}`, 'data-nav': attrs.nav, tabindex: '-1' },
+      el('span', { class: 'name', text: label }),
+      ...(count == null ? [] : [el('span', { class: 'count', text: String(count) })]));
+    btn.style.setProperty('--depth', String(depth));
+    if (attrs.key) btn.setAttribute('aria-keyshortcuts', attrs.key);
+    return btn;
+  }
+
+  // Lists nest by their folder label: "Work/Clients" puts a list under Work, then Clients.
+  function listTree() {
+    const root = { kids: new Map(), lists: [] };
+    for (const l of st.summary.lists) {
+      let node = root;
+      for (const part of String(l.folder || '').split('/').map((x) => x.trim()).filter(Boolean)) {
+        if (!node.kids.has(part)) node.kids.set(part, { kids: new Map(), lists: [] });
+        node = node.kids.get(part);
+      }
+      node.lists.push(l);
+    }
+    return root;
+  }
+
+  function navSelected() {
+    if (SMART.some((x) => x.view === st.view) || st.view === 'lists') return `view:${st.view}`;
+    if (st.scope) return `list:${st.scope}`;
+    return 'all';
+  }
+
+  function renderNav() {
+    if (!st.summary) return;
+    const had = sideBox.contains(document.activeElement) ? document.activeElement.dataset.nav : null;
+    const tabHad = $('tabs').contains(document.activeElement) ? document.activeElement.dataset.nav : null;
+    const sel = navSelected();
+    const rows = [];
+    const addFolder = (key, label, depth, open, kids) => {
+      const btn = sideItem({ nav: `folder:${key}`, folder: true }, label, null, depth);
+      btn.setAttribute('aria-expanded', String(open));
+      const ul = el('ul', {});
+      ul.hidden = !open;
+      ul.append(...kids);
+      return el('li', {}, btn, ul);
+    };
+    const leaf = (nav, label, count, depth, key) => el('li', {}, sideItem({ nav, key }, label, count, depth));
+    const walk = (node, path, depth) => [
+      ...[...node.kids.entries()].map(([name, child]) => {
+        const key = `${path}${name}`;
+        return addFolder(`list:${key}`, name, depth, !closedFolders.has(`list:${key}`), walk(child, `${key}/`, depth + 1));
+      }),
+      ...node.lists.map((l) => leaf(`list:${l.id}`, l.name, l.count, depth)),
+    ];
+    rows.push(leaf('all', 'All tasks', viewCount('open'), 0));
+    rows.push(...walk(listTree(), '', 0));
+    rows.push(addFolder('smart', 'Smart lists', 0, !closedFolders.has('smart'), SMART.map((x) => leaf(`view:${x.view}`, x.label, viewCount(x.view), 1, x.key))));
+    rows.push(leaf('view:lists', 'All lists', null, 0));
+    sideBox.replaceChildren(...rows);
+    const buttons = [...sideBox.querySelectorAll('button')];
+    for (const b of buttons) if (b.dataset.nav === sel) b.setAttribute('aria-current', 'true');
+    const stop = buttons.find((b) => b.dataset.nav === sel && b.offsetParent !== null) || buttons[0];
+    if (stop) stop.tabIndex = 0;
+    if (had) (sideBox.querySelector(`[data-nav="${String(had).replace(/["\\]/g, '\\$&')}"]`) || stop).focus();
+
+    const lensOn = TAB_VIEWS.includes(st.view) || st.view.startsWith('list:');
+    const counts = st.summary.lensCounts || {};
+    const tabs = TABS.map((t) => el('button', { type: 'button', 'data-nav': t.view, 'aria-keyshortcuts': t.key, text: `${t.label} (${counts[t.view] ?? 0})`, tabindex: '-1' }));
+    if (st.scope) tabs.splice(1, 0, el('button', { type: 'button', 'data-nav': 'order', text: 'In list order', tabindex: '-1' }));
+    $('tabs').setAttribute('aria-label', `Views of ${st.scope ? listName(st.scope) : 'all lists'}`);
+    $('tabs').replaceChildren(...tabs);
+    for (const b of tabs) {
+      const on = lensOn && (b.dataset.nav === 'order' ? st.view.startsWith('list:') : b.dataset.nav === st.view);
+      if (on) b.setAttribute('aria-current', 'page');
+    }
+    const tabStop = tabs.find((b) => b.hasAttribute('aria-current')) || tabs[0];
+    tabStop.tabIndex = 0;
+    if (tabHad) (tabs.find((b) => b.dataset.nav === tabHad) || tabStop).focus();
+  }
+
+  function navGo(key) {
+    if (key === 'all') return switchView(TAB_VIEWS.includes(st.view) ? st.view : 'open', { scope: '' });
+    if (key.startsWith('list:')) return switchView(key);
+    if (key.startsWith('view:')) return switchView(key.slice(5));
+    return undefined;
+  }
+
+  function tabGo(key) {
+    if (key === 'order') return switchView(`list:${st.scope}`);
+    return switchView(key, { scope: st.scope });
+  }
+
+  function toggleFolder(btn) {
+    const key = btn.dataset.nav.slice(7);
+    const open = btn.getAttribute('aria-expanded') !== 'true';
+    if (open) closedFolders.delete(key);
+    else closedFolders.add(key);
+    store.set('sidefolders', JSON.stringify([...closedFolders]));
+    btn.setAttribute('aria-expanded', String(open));
+    btn.nextElementSibling.hidden = !open;
+    announce(`${btn.querySelector('.name').textContent} ${open ? 'expanded' : 'collapsed'}.`);
+  }
+
+  function visibleNav() {
+    return [...sideBox.querySelectorAll('button')].filter((b) => !b.closest('ul[hidden]'));
+  }
+
+  function focusNav(btn) {
+    for (const b of sideBox.querySelectorAll('button')) b.tabIndex = b === btn ? 0 : -1;
+    btn.focus();
+  }
+
+  sideBox.addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    focusNav(btn);
+    if (btn.classList.contains('folder')) toggleFolder(btn);
+    else navGo(btn.dataset.nav);
+  });
+
+  sideBox.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    const all = visibleNav();
+    const i = all.indexOf(btn);
+    const move = { ArrowDown: all[i + 1], ArrowUp: all[i - 1], Home: all[0], End: all[all.length - 1] };
+    if (e.key in move) {
+      e.preventDefault();
+      if (move[e.key]) focusNav(move[e.key]);
+    } else if (e.key === 'ArrowRight' && btn.classList.contains('folder') && btn.getAttribute('aria-expanded') === 'false') {
+      e.preventDefault();
+      toggleFolder(btn);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      if (btn.classList.contains('folder') && btn.getAttribute('aria-expanded') === 'true') toggleFolder(btn);
+      else {
+        const ul = btn.closest('ul');
+        if (ul !== sideBox) focusNav(ul.previousElementSibling);
+      }
+    } else if (e.key === 'Escape' && st.activeId) {
+      e.preventDefault();
+      setActive(st.activeId, true);
+    }
+  });
+
+  $('tabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (btn) tabGo(btn.dataset.nav);
+  });
+
+  $('tabs').addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const all = [...$('tabs').querySelectorAll('button')];
+    const i = all.indexOf(e.target);
+    const next = { ArrowRight: all[i + 1], ArrowLeft: all[i - 1], Home: all[0], End: all[all.length - 1] }[e.key];
+    if (e.key in { ArrowRight: 1, ArrowLeft: 1, Home: 1, End: 1 }) {
+      e.preventDefault();
+      if (next) {
+        for (const b of all) b.tabIndex = b === next ? 0 : -1;
+        next.focus();
+      }
+    } else if (e.key === 'Escape' && st.activeId) {
+      e.preventDefault();
+      setActive(st.activeId, true);
+    }
+  });
+
+  function focusSidebar() {
+    if (!st.summary) return;
+    $('sidebar').hidden = false;
+    setPane('sidebar', true);
+    const cur = sideBox.querySelector('[aria-current="true"]') || visibleNav()[0];
+    if (cur) focusNav(cur);
   }
 
   function visibleItems() {
@@ -190,19 +395,24 @@
     }
     const node = nodeFor(id);
     if (node && focus) node.focus();
+    updatePanes();
     return node;
   }
 
   async function loadView({ focusId = null, keepIndex = null, focus = true, announceText = null } = {}) {
     const [model] = await Promise.all([
-      api(`/api/view?view=${encodeURIComponent(st.view)}&q=${encodeURIComponent(st.q)}&completed=${st.showCompleted ? 1 : 0}&changed=${st.changedOnly ? 1 : 0}`),
+      api(`/api/view?view=${encodeURIComponent(st.view)}&scope=${encodeURIComponent(TAB_VIEWS.includes(st.view) ? st.scope : '')}&q=${encodeURIComponent(st.q)}&completed=${st.showCompleted ? 1 : 0}&changed=${st.changedOnly ? 1 : 0}`),
       loadSummary(),
     ]);
     st.model = model;
     if (model.view !== st.view) {
       st.view = model.view;
       store.set('view', st.view);
-      $('view').value = st.view;
+      renderNav();
+    }
+    if (st.scope && !st.summary.lists.some((l) => l.id === st.scope)) {
+      st.scope = '';
+      store.set('scope', '');
     }
     // Drop collapsed ids that no longer exist.
     const ids = new Set(model.items.map((i) => i.id));
@@ -226,6 +436,7 @@
     else if (st.activeId && vis.some((i) => i.id === st.activeId)) target = st.activeId;
     st.activeId = target || (vis[0] && vis[0].id) || null;
     render();
+    updatePanes();
     if (focus) {
       if (st.activeId) setActive(st.activeId, true);
       else $('empty').focus();
@@ -302,18 +513,22 @@
     }
   }
 
-  async function switchView(id, { fromSelect = false } = {}) {
+  // Pick a view. A list from the sidebar also becomes the scope the tabs look at; a smart list always looks at every list.
+  async function switchView(id, { scope, focusNav = false } = {}) {
     saveViewState();
     st.view = id;
     store.set('view', id);
+    if (scope !== undefined) st.scope = scope;
+    else if (id.startsWith('list:')) st.scope = id.slice(5);
+    store.set('scope', st.scope);
     restoreViewState();
     st.grab = null;
     st.activeId = null;
     // Say which view this is straight away, before the list loads and focus lands on its first item.
     const known = st.summary && st.summary.views.find((v) => v.id === id);
-    if (!fromSelect && known) announce(`${known.title}.`);
-    const model = await loadView({ focus: !fromSelect });
-    $('view').value = id;
+    if (!focusNav && known) announce(`${known.title}.`);
+    const model = await loadView({ focus: !focusNav });
+    renderNav();
     announce(`${model.title}. ${$('list-status').textContent}`);
   }
 
@@ -360,6 +575,7 @@
     ['ongoing', 'Mark ongoing', 'Clear ongoing', 'b'],
   ];
 
+  // Enter: a task opens the details panel; groups open and close, lists open, notes go to the notes pane.
   async function openActions() {
     const item = currentItem();
     if (!item) return;
@@ -368,13 +584,23 @@
       return;
     }
     if (item.type === 'tasknote') {
-      openEdit(item);
+      if (!focusNoteField(item)) openEdit(item);
       return;
     }
     if (item.type === 'list') {
       switchView(`list:${item.listId}`);
       return;
     }
+    if (item.type === 'task') {
+      openInspector();
+      return;
+    }
+    openActionDialog(item);
+  }
+
+  // The full list of things you can do with a line, in a dialog.
+  async function openActionDialog(item) {
+    if (!item || item.type === 'group' || item.type === 'list' || item.type === 'tasknote') return;
     const dlg = $('actions-dialog');
     $('actions-title').textContent = item.text;
     $('actions-details').textContent = [item.typeWord, item.words.join(', '), ...item.meta].filter(Boolean).join('. ') + '.';
@@ -1014,7 +1240,7 @@
     $('nt-error').textContent = '';
     ntOptions([], '');
     resetNewTaskOptions();
-    const cur = curListId();
+    const cur = newTaskListId();
     $('nt-list').replaceChildren(el('option', { value: '', text: 'No list' }), ...st.summary.lists.map((l) => el('option', { value: l.id, text: l.name })));
     $('nt-list').value = cur || '';
     openDialog($('newtask-dialog'), st.activeId);
@@ -1219,6 +1445,11 @@
   function listName(id) {
     const l = st.summary && st.summary.lists.find((x) => x.id === id);
     return l ? l.name : 'the list';
+  }
+
+  // The list a new task goes on: the list you are in, or the list the tabs are looking at.
+  function newTaskListId() {
+    return curListId() || (TAB_VIEWS.includes(st.view) ? st.scope : '') || null;
   }
 
   function inMyList() {
@@ -1641,7 +1872,7 @@
 
   function cycleList(dir) {
     const lists = st.summary.views.filter((v) => v.id.startsWith('list:'));
-    const cur = lists.findIndex((v) => v.id === st.view);
+    const cur = lists.findIndex((v) => v.id === (st.view.startsWith('list:') ? st.view : st.scope ? `list:${st.scope}` : ''));
     const next = cur < 0 ? (dir > 0 ? 0 : lists.length - 1) : (cur + dir + lists.length) % lists.length;
     switchView(lists[next].id);
   }
@@ -2009,7 +2240,7 @@
     }
     if (e.key === 'v') {
       e.preventDefault();
-      $('view').focus();
+      focusSidebar();
       return true;
     }
     if (e.key === 'c' || e.key === 'h') {
@@ -2180,7 +2411,6 @@
 
   // ---------- header controls ----------
 
-  $('view').addEventListener('change', (e) => switchView(e.target.value, { fromSelect: true }));
   $('toggle-completed').addEventListener('click', toggleCompleted);
   $('toggle-completed').setAttribute('aria-pressed', String(st.showCompleted));
   $('toggle-completed').textContent = st.showCompleted ? 'Hide completed' : 'Show completed';
@@ -2210,6 +2440,288 @@
     }
   });
 
+  // ---------- panes: sidebar, details and notes ----------
+
+  const pane = {
+    sidebar: store.get('pane.sidebar', '1') === '1',
+    inspector: store.get('pane.inspector', '0') === '1',
+    // auto opens the notes pane for tasks that have notes; on and off are your own choice.
+    notes: store.get('pane.notes', 'auto'),
+  };
+  const PANE_LABELS = { sidebar: 'Lists panel', inspector: 'Details panel', notes: 'Notes panel' };
+
+  // The task the side panes describe: the selected task, or the task a selected note belongs to.
+  function paneTask() {
+    const it = currentItem();
+    if (!it) return null;
+    if (it.type === 'tasknote') {
+      const m = /^tn:(.+):\d+$/.exec(it.id);
+      const parent = m && st.model.items.find((i) => i.id === m[1]);
+      return parent || null;
+    }
+    return it;
+  }
+
+  function notesShown() {
+    if (pane.notes === 'on') return true;
+    if (pane.notes === 'off') return false;
+    const t = paneTask();
+    return !!(t && t.type === 'task' && t.notes && t.notes.length);
+  }
+
+  function applyPanes() {
+    const shown = { sidebar: pane.sidebar, inspector: pane.inspector, notes: notesShown() };
+    $('sidebar').hidden = !shown.sidebar;
+    $('inspector').hidden = !shown.inspector;
+    $('notes-pane').hidden = !shown.notes;
+    $('toggle-sidebar').setAttribute('aria-pressed', String(shown.sidebar));
+    $('toggle-inspector').setAttribute('aria-pressed', String(shown.inspector));
+    $('toggle-notes').setAttribute('aria-pressed', String(shown.notes));
+    return shown;
+  }
+
+  function setPane(name, on) {
+    if (name === 'notes') pane.notes = on ? 'on' : 'off';
+    else pane[name] = on;
+    store.set(`pane.${name}`, name === 'notes' ? pane.notes : on ? '1' : '0');
+    applyPanes();
+    updatePanes();
+  }
+
+  function paneBox(name) {
+    return $(name === 'notes' ? 'notes-pane' : name);
+  }
+
+  function togglePane(name) {
+    const on = name === 'notes' ? !notesShown() : !pane[name];
+    const box = paneBox(name);
+    const hadFocus = box.contains(document.activeElement);
+    setPane(name, on);
+    announce(`${PANE_LABELS[name]} ${on ? 'shown' : 'hidden'}.`);
+    if (!on && hadFocus) {
+      if (st.activeId) setActive(st.activeId, true);
+      else $('empty').focus();
+    } else if (on && name === 'inspector') focusInspector();
+    else if (on && name === 'notes') $('notes-new').focus();
+  }
+
+  function focusInspector() {
+    const t = paneTask();
+    fillInspector();
+    if (t && t.type === 'task') $('insp-text').focus();
+    else $('inspector-title').focus();
+  }
+
+  // Enter on a task: show its details and start in the first field.
+  function openInspector() {
+    if (!pane.inspector) setPane('inspector', true);
+    focusInspector();
+  }
+
+  function updatePanes() {
+    if (!st.model) return;
+    applyPanes();
+    if (!$('inspector').hidden) fillInspector();
+    if (!$('notes-pane').hidden) fillNotes();
+  }
+
+  // Run an action from a side pane. Focus stays where it is, and the pane keeps what you are typing.
+  function paneAct(op, value, errorBox, item = paneTask()) {
+    if (!item) return Promise.resolve(null);
+    return enqueue(async () => {
+      const idx = activeIndex();
+      errorBox.textContent = '';
+      try {
+        const res = await api('/api/action', { method: 'POST', body: { id: item.id, op, value, list: curListId() || undefined } });
+        announce(res.message);
+        if (op === 'addNote') {
+          st.seenNotes.add(item.id);
+          st.collapsed.delete(item.id);
+        }
+        await loadView({ focusId: res.focusId || item.id, keepIndex: idx, focus: false });
+        return res;
+      } catch (err) {
+        errorBox.textContent = err.message;
+        alertMessage(err.message);
+        if (err.status === 409 || err.status === 404) await loadView({ keepIndex: idx, focus: false });
+        else updatePanes();
+        return null;
+      }
+    });
+  }
+
+  // Fields keep what you are typing: only fields that do not have focus are overwritten.
+  function setField(input, value) {
+    input.dataset.saved = value;
+    if (input !== document.activeElement) input.value = value;
+  }
+
+  const INSP_FLAGS = ['done', 'inProgress', 'ongoing', 'waitingOnMe', 'waitingOnOthers', 'important', 'question'];
+
+  function fillInspector() {
+    const item = paneTask();
+    const isTask = !!item && item.type === 'task';
+    $('insp-empty').hidden = !!item;
+    $('insp-form').hidden = !isTask;
+    $('insp-readonly').hidden = !item || isTask;
+    $('insp-more-wrap').hidden = !item || isTask || !['unmarked', 'note'].includes(item.type);
+    $('insp-error').textContent = '';
+    if (item && !isTask) {
+      $('insp-readonly').textContent = [item.text, item.typeWord && `This is a ${item.typeWord}.`, ...(item.meta || [])].filter(Boolean).join(' ');
+      return;
+    }
+    if (!isTask) return;
+    setField($('insp-text'), item.text);
+    for (const f of INSP_FLAGS) $(`insp-${f}`).checked = !!item.flags[f];
+    $('insp-today').checked = !!item.pickedNow;
+    $('insp-priority').value = item.priority || 'medium';
+    setField($('insp-due'), whenText(item.due));
+    setField($('insp-checkin'), whenText(item.checkin));
+    const box = $('insp-lists-choices');
+    const sig = st.summary.lists.map((l) => l.id).join();
+    if (box.dataset.sig !== sig) {
+      box.dataset.sig = sig;
+      box.replaceChildren(...st.summary.lists.map((l, i) => el('div', { class: 'row' },
+        el('input', { type: 'checkbox', id: `insp-list-${i}`, value: l.id }),
+        el('label', { for: `insp-list-${i}`, text: l.name }))));
+    }
+    const mine = item.lists || [];
+    for (const c of box.querySelectorAll('input')) c.checked = mine.includes(c.value);
+    $('insp-lists').hidden = !st.summary.lists.length;
+    const links = (item.meta || []).filter((m) => /^Blocks? /.test(m) || /^Blocked by/.test(m));
+    $('insp-blockers').textContent = links.length ? `${links.join('. ')}.` : 'Not blocked and not blocking anything.';
+    setField($('insp-jira'), item.jira || '');
+    $('insp-jiraYes-row').hidden = !(item.jiraMain || item.jiraYes);
+    $('insp-jiraYes').checked = !!item.jiraYes;
+    $('insp-jiraSkip-row').hidden = item.jiraSkip === 'inherited';
+    $('insp-jiraSkip').checked = !!item.jiraSkip;
+    const where = [`List ${item.fileLabel}, line ${item.line}`, item.typeWord, item.kids ? `${item.kids} ${item.kids === 1 ? 'subtask' : 'subtasks'}` : ''].filter(Boolean);
+    $('insp-where').textContent = `${where.join('. ')}.`;
+    $('insp-subtasks').hidden = !item.kids;
+  }
+
+  function commitField(input, op, value) {
+    if (input.value === input.dataset.saved) return;
+    input.dataset.saved = input.value;
+    paneAct(op, value, $('insp-error'));
+  }
+
+  const inspItem = () => paneTask();
+  const inspText = $('insp-text');
+  const commitText = () => {
+    const item = inspItem();
+    if (!item || !inspText.value.trim()) return;
+    commitField(inspText, 'edit', { text: inspText.value, notes: item.fileNotes ? item.notes.slice(0, item.fileNotes) : undefined });
+  };
+  inspText.addEventListener('change', commitText);
+  $('insp-due').addEventListener('change', () => commitField($('insp-due'), 'dates', { due: $('insp-due').value }));
+  $('insp-checkin').addEventListener('change', () => commitField($('insp-checkin'), 'dates', { checkin: $('insp-checkin').value }));
+  $('insp-jira').addEventListener('change', () => commitField($('insp-jira'), 'jira', $('insp-jira').value.trim()));
+  const INSP_COMMIT = { 'insp-text': commitText, 'insp-due': () => $('insp-due').dispatchEvent(new Event('change')), 'insp-checkin': () => $('insp-checkin').dispatchEvent(new Event('change')), 'insp-jira': () => $('insp-jira').dispatchEvent(new Event('change')) };
+  for (const f of INSP_FLAGS) $(`insp-${f}`).addEventListener('change', () => paneAct(f === 'done' ? 'toggleDone' : f, undefined, $('insp-error')));
+  $('insp-today').addEventListener('change', () => paneAct('today', undefined, $('insp-error')));
+  $('insp-priority').addEventListener('change', () => paneAct('priority', $('insp-priority').value, $('insp-error')));
+  $('insp-jiraYes').addEventListener('change', () => paneAct('jiraYes', $('insp-jiraYes').checked, $('insp-error')));
+  $('insp-jiraSkip').addEventListener('change', () => paneAct('jiraSkip', $('insp-jiraSkip').checked, $('insp-error')));
+  $('insp-lists-choices').addEventListener('change', () => {
+    const ids = [...$('insp-lists-choices').querySelectorAll('input:checked')].map((c) => c.value);
+    paneAct('listSet', { ids, newName: '' }, $('insp-error'));
+  });
+  // The dialogs work on the selected row, so when a note row is selected, select its task first.
+  const onTask = (fn) => () => {
+    const t = inspItem();
+    if (t && t.id !== st.activeId) setActive(t.id, false);
+    fn(t);
+  };
+  $('insp-buckets-btn').addEventListener('click', onTask(() => openBuckets()));
+  $('insp-blockers-btn').addEventListener('click', onTask(() => openBlockers()));
+  $('insp-jira-more').addEventListener('click', onTask(() => openJira()));
+  $('insp-subtasks').addEventListener('click', onTask(() => openSubtasks()));
+  $('insp-open').addEventListener('click', () => paneAct('open', undefined, $('insp-error')));
+  $('insp-more').addEventListener('click', onTask((t) => openActionDialog(t)));
+  $('insp-more-other').addEventListener('click', onTask((t) => openActionDialog(t)));
+  $('insp-close').addEventListener('click', () => togglePane('inspector'));
+  $('inspector').addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      fillInspector();
+      if (st.activeId) setActive(st.activeId, true);
+    } else if (e.key === 'Enter' && INSP_COMMIT[e.target.id]) {
+      e.preventDefault();
+      INSP_COMMIT[e.target.id]();
+    }
+  });
+
+  // Notes pane: one field per note line in the file, then a field for a new note.
+  function fillNotes() {
+    const item = paneTask();
+    const isTask = !!item && item.type === 'task';
+    $('notes-add').hidden = !isTask;
+    $('notes-task').textContent = isTask ? item.text : 'Select a task to see and add its notes.';
+    const box = $('notes-list');
+    const lines = isTask ? item.notes.slice(0, item.fileNotes) : [];
+    const extra = isTask ? item.notes.slice(item.fileNotes) : [];
+    const sig = `${isTask ? item.id : ''}|${lines.length}|${extra.join('\u0000')}`;
+    if (box.dataset.sig !== sig) {
+      const activeId = box.contains(document.activeElement) ? document.activeElement.id : null;
+      box.dataset.sig = sig;
+      box.replaceChildren(
+        ...lines.map((_, i) => el('div', {}, el('label', { for: `pn-${i}`, text: `Note ${i + 1} of ${lines.length}` }), el('input', { type: 'text', id: `pn-${i}`, autocomplete: 'off', spellcheck: 'true' }))),
+        ...extra.map((n) => el('p', { text: n })),
+      );
+      if (activeId && $(activeId)) $(activeId).focus();
+    }
+    lines.forEach((text, i) => setField($(`pn-${i}`), text));
+  }
+
+  function commitNote(input) {
+    const item = paneTask();
+    if (!item || input.value === input.dataset.saved) return;
+    const lines = [...$('notes-list').querySelectorAll('input')].map((i) => i.value);
+    input.dataset.saved = input.value;
+    paneAct('edit', { text: item.text, notes: lines }, $('notes-error'));
+  }
+  $('notes-list').addEventListener('change', (e) => commitNote(e.target));
+  $('notes-list').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT') {
+      e.preventDefault();
+      commitNote(e.target);
+    }
+  });
+  $('notes-add').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = $('notes-new').value.trim();
+    if (!text) {
+      $('notes-error').textContent = 'Type the note first.';
+      return;
+    }
+    const res = await paneAct('addNote', { text, stamp: true }, $('notes-error'));
+    if (res) $('notes-new').value = '';
+    $('notes-new').focus();
+  });
+  $('notes-pane').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      fillNotes();
+      if (st.activeId) setActive(st.activeId, true);
+    }
+  });
+
+  // Enter on a note row under a task puts you on that note in the notes pane.
+  function focusNoteField(item) {
+    const m = /^tn:(.+):(\d+)$/.exec(item.id);
+    if (!m || pane.notes === 'off') return false;
+    const parent = st.model.items.find((i) => i.id === m[1]);
+    if (!parent || Number(m[2]) >= parent.fileNotes) return false;
+    if (!notesShown()) setPane('notes', true);
+    fillNotes();
+    $(`pn-${m[2]}`).focus();
+    return true;
+  }
+
+  for (const name of ['sidebar', 'inspector', 'notes']) $(`toggle-${name}`).addEventListener('click', () => togglePane(name));
+
   // ---------- live updates ----------
 
   let reloadTimer = null;
@@ -2230,6 +2742,7 @@
   }
 
   async function init() {
+    applyPanes();
     try {
       const problems = await loadSummary();
       if (!st.summary.folders) {

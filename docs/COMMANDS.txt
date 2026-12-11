@@ -11,11 +11,21 @@ Home and End: first or last item.
 Page Up and Page Down: move ten items.
 Right arrow: expand a task to show its notes and subtasks, or move to its first subtask. Tasks with notes start collapsed.
 Left arrow: collapse a task, or move to its parent.
-Enter: open the actions menu for the item. It starts with the item's full details: status, dates, file and line, notes, lists, Jira, and which buckets apply and whether they are inherited from the parent task or the list. On a group, Enter expands or collapses it.
+Enter: on a task, open the details panel on the right and move to its name field. It shows status, dates, file and line, lists, Jira, buckets, blockers and subtasks, and every field is editable; a change saves when you leave the field or press Enter. Its More actions button opens the full actions menu. On a group, Enter expands or collapses it. On a list in the lists panel, Enter opens the list. Escape in the details or notes panel returns to the tasks.
 Escape: close any dialog, including this help.
 
 
+LAYOUT
+
+The window has a toolbar, a row of view tabs, a lists panel on the left, the tasks in the middle, a details panel on the right and a notes panel at the bottom.
+Lists panel: all tasks, your lists nested by folder, smart lists (My Day, Next actions, Waiting on me, Waiting on others, Important, In progress, Open questions, Due soon, Recently added, Buckets, Triage) and All lists. Up, Down, Home and End move; Right expands and Left collapses a folder; Enter opens it. Choosing a list makes the tabs show that list; All tasks shows every list.
+Tabs: Open (1), By file (2), By group (3), Schedule (4), Completed (9), and In list order when a list is chosen. Left, Right, Home and End move; Enter chooses.
+Notes panel: shows the notes of the selected task, one field per note line, and Add a note. It opens by itself for a task with notes; the toolbar button cycles Auto, On and Off.
+Toolbar buttons Lists panel, Details panel and Notes panel show or hide each panel. In the app: Option and Command and s, i and b do the same from the View menu. Panel choices are remembered.
+Command and n (app): new task in the current list. Shift and Command and n (app): new list. Option and Command and n (app): find or add a task. Command and 1 to 9 and 0 (app): the numbered views.
+
 VIEWS
+
 
 1: all open tasks.
 2: tasks by file.
@@ -36,7 +46,7 @@ Shift and d: Recently added. The last 15 tasks added, newest first, open and don
 Shift and t: My Day. Tasks you picked for today, earlier picks still open (spoken as carried over), overdue tasks and tasks due today, High priority first. Ongoing tasks, waiting on others, blocked tasks and tasks on not-actionable lists are left out. The status line gives the counts.
 Shift and a: Next actions. Open tasks with no open subtasks, grouped by file, High priority first, then in progress. A task with subtasks shows its subtasks instead. Same exclusions as My Day.
 Left bracket and right bracket: previous or next list.
-v: jump to the view menu.
+v: jump to the lists panel.
 c or h: show or hide completed tasks.
 Slash: jump to search. Escape in search clears it.
 r: rescan the files now.
@@ -89,7 +99,7 @@ LISTS
 
 l: choose which lists the task is on. Up and Down move, Space ticks a list, Enter saves. Ticking a list that keeps its tasks in another file moves the task there, with its notes and subtasks.
 Shift and l: add the task to the list you are viewing or used last, or take it off.
-Option and n: make a new list.
+Option and n: make a new list (Shift and Command and n in the app).
 Shift and m: manage lists: create, rename, delete, folders, notes files, Jira sync settings per list, and Not actionable (events, meetings, ideas), which keeps a list's tasks out of My Day and Next actions.
 Shift and o: sort a list by manual order, due date, check-in date, date added, type or name.
 g: pick up the item to reorder it, in a list with manual order. Then Up, Down, Home and End move it, and Enter or Escape drops it.
