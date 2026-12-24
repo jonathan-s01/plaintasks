@@ -262,4 +262,4 @@ Tests use synthetic fixtures only. Layout: `src/parser.js` (line parsing), `src/
 
 ## License
 
-MIT
+GNU General Public License, version 3 or later. See [LICENSE](LICENSE).
