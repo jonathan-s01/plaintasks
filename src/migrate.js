@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { Index } = require('./indexer');
 const { applyOp } = require('./ops');
-const { decode, encode } = require('./writer');
+const { replaceLines, ConflictError } = require('./writer');
 const { GOAL_RE } = require('./parser');
 const { NONE } = require('./buckets');
 
@@ -147,28 +147,14 @@ function plan(index) {
   return { changes, report };
 }
 
-function readLines(file) {
-  const { encoding, text } = decode(fs.readFileSync(file));
-  const parts = text.split(/(\r\n|\r|\n)/);
-  const lines = [];
-  const eols = [];
-  for (let i = 0; i < parts.length; i += 2) {
-    lines.push(parts[i]);
-    eols.push(parts[i + 1] || '');
-  }
-  return { encoding, lines, eols };
-}
-
 function writeChanges(changes) {
   for (const [file, m] of changes) {
-    const { encoding, lines, eols } = readLines(file);
-    for (const [i, c] of m) {
-      if (lines[i] !== c.expected) throw new Error(`${file}:${i + 1} changed since it was read; nothing more was written`);
-      lines[i] = c.replacement;
+    try {
+      replaceLines(file, [...m].map(([lineIndex, c]) => ({ lineIndex, ...c })));
+    } catch (err) {
+      if (err instanceof ConflictError) throw new Error(`${file} changed since it was read; nothing more was written`);
+      throw err;
     }
-    const tmp = `${file}.migrate-${process.pid}`;
-    fs.writeFileSync(tmp, encode(lines.map((l, i) => l + eols[i]).join(''), encoding));
-    fs.renameSync(tmp, file);
   }
 }
 

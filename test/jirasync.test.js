@@ -523,3 +523,51 @@ test('jira sync: when the status transition after a create fails, the result say
   assert.match(res.results[0].text, /^Created A11Y-100: Finished audit, but could not set its status to Resolved: .*Transition is not valid/);
   assert.match(read(notes, 'a.txt'), /jira:A11Y-100/, 'the key is still written, so it is not created twice');
 });
+
+test('jira sync: a task name over 250 characters is in sync with its shortened Jira summary, and extra spaces in Jira do not count', async () => {
+  const long = 'word '.repeat(70).trim();
+  const { app, jira } = setup({ 'a.txt': `@ ${long} jira:A11Y-1\n@ call Sam jira:A11Y-2\n` });
+  jira.add('A11Y-1', { summary: long.slice(0, 250).trim() });
+  jira.add('A11Y-2', { summary: 'call  Sam ' });
+  await syncedList(app, 'a.txt');
+  assert.deepEqual((await app.syncPreview()).items.filter((i) => i.field === 'summary'), []);
+});
+
+test('jira sync: a deleted copy of a line does not close an issue that another open line still has', async () => {
+  const { app, jira } = setup({ 'a.txt': '$ old copy jira:A11Y-1\n@ call Sam jira:A11Y-1\n$ gone jira:A11Y-2\n', 'b.txt': '@ other\n' });
+  jira.add('A11Y-1', { summary: 'call Sam' });
+  jira.add('A11Y-2', { summary: 'gone' });
+  await syncedList(app, 'a.txt');
+  const closes = (await app.syncPreview()).items.filter((i) => /^Close as/.test(i.label));
+  assert.deepEqual(closes.map((i) => i.key), ['A11Y-2']);
+});
+
+test('jira sync: when lines move during a sync, a new key is not written onto another task with the same name', async () => {
+  const { notes, app, jira } = setup({ 'a.txt': '@ call Sam jira:yes\n@ call Sam\n' });
+  await syncedList(app, 'a.txt');
+  const plan = await app.syncPreview();
+  assert.equal(plan.items.length, 1);
+  const { create } = Object.getPrototypeOf(app.jiraClient());
+  const client = app.jiraClient();
+  client.create = async (fields) => {
+    fs.writeFileSync(path.join(notes, 'a.txt'), '@ first\n@ call Sam\n@ call Sam jira:yes\n');
+    app.index.refresh(NOW());
+    return create.call(client, fields);
+  };
+  app.jiraClient = () => client;
+  const res = await app.syncApply({ choices: choose(plan) });
+  assert.equal(jira.calls.filter((c) => c.path === '/issue').length, 1);
+  assert.equal(read(notes, 'a.txt'), '@ first\n@ call Sam\n@ call Sam jira:A11Y-100\n', JSON.stringify(res.results));
+});
+
+test('jira sync: when only the flag fails after a create, the issue is reported as created and still gets its status', async () => {
+  const { notes, app, jira } = setup({ 'a.txt': '>% call Sam jira:yes\n' });
+  await syncedList(app, 'a.txt');
+  const client = app.jiraClient();
+  client.update = async () => { throw new Error('Field cannot be set'); };
+  app.jiraClient = () => client;
+  const res = await app.syncApply({ choices: choose(await app.syncPreview()) });
+  assert.match(read(notes, 'a.txt'), /jira:A11Y-100/);
+  assert.equal(jira.issues.get('A11Y-100').fields.status.name, 'In Progress');
+  assert.deepEqual(res.results.map((r) => [r.ok, /^Created A11Y-100/.test(r.text)]), [[false, true]]);
+});

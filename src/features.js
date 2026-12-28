@@ -26,7 +26,6 @@ function install(App, HttpError) {
 
   proto.pushUndo = function pushUndo(entry) {
     this.undoStack.push(entry);
-    if (this.undoStack.length > 100) this.undoStack.shift();
   };
 
   proto.parsedFor = function parsedFor(file) {
@@ -134,7 +133,7 @@ function install(App, HttpError) {
         if (text === n.text) return;
         if (!n.amp && markerInfo(text)) throw new HttpError(400, `Note ${i + 1} cannot start with a task symbol. Add a word before it.`);
         const raw = parsed.lines[n.lineIndex];
-        const replacement = n.amp ? raw.replace(/^([ \t]*&[ \t]+)[\s\S]*$/, (m, pre) => pre + text) : own(raw) + text;
+        const replacement = n.amp ? raw.replace(/^([ \t]*&[ \t]*)[\s\S]*$/, (m, pre) => pre + text) : own(raw) + text;
         changes.push({ lineIndex: n.lineIndex, expected: raw, replacement });
         notesChanged += 1;
       });

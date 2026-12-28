@@ -8,8 +8,8 @@ const cfgMod = require('./config');
 const { DEFAULT_LIST } = cfgMod;
 const { Index, walk, isExcluded, modeFor, TEXT_EXT } = require('./indexer');
 const { applyOp, OpError } = require('./ops');
-const { markerInfo, ampNote, parseText } = require('./parser');
-const { replaceLine, replaceLines, removeLines, moveLine, ConflictError } = require('./writer');
+const { markerInfo, ampNote, parseText, splitLines } = require('./parser');
+const { replaceLine, replaceLines, removeLines, moveLine, restoreFile, readTextFile, ConflictError } = require('./writer');
 const { formatDate, toISO } = require('./dates');
 const { askText, jiraSkipText, subtasksOf, allViews, buildView, viewCounts, lensCounts, untriaged, listTasks, fileBacked } = require('./views');
 const { convertRtfFiles } = require('./rtf');
@@ -134,7 +134,6 @@ class App {
     try {
       res = replaceLine(t.file, { lineIndex: t.lineIndex, expected: t.raw, replacement: next });
       this.undoStack.push({ type: 'line', file: t.file, lineIndex: res.lineIndex, before: t.raw, after: next, text: t.text });
-      if (this.undoStack.length > 100) this.undoStack.shift();
     } catch (err) {
       this.index.refresh(today);
       if (err instanceof ConflictError) throw new HttpError(409, err.message, 'conflict');
@@ -238,6 +237,8 @@ class App {
 
   async action({ id, op, value, list }) {
     const today = this.now();
+    // Trimmed only between actions: an action that groups its writes into one undo step counts entries as it goes.
+    if (this.undoStack.length > 100) this.undoStack.splice(0, this.undoStack.length - 100);
     if (op === 'listCreate' || op === 'listRename' || op === 'listDelete') return this.listManage(op, list, value);
     if (op === 'listSort') return this.listSort(list, value);
     if (op === 'listEdit') return this.listEdit(list, value);
@@ -636,11 +637,40 @@ class App {
     return this.undoEntry(e);
   }
 
+  /** Undoes every step, or none: if one cannot be undone, the files and lists already changed are put back. */
+  undoAll(e) {
+    const files = new Set();
+    const collect = (s) => {
+      if (s.type === 'multi') s.steps.forEach(collect);
+      else if (['line', 'lines', 'insert', 'move', 'rewrite'].includes(s.type)) files.add(s.file);
+    };
+    collect(e);
+    const read = (file) => splitLines(readTextFile(file).text);
+    const before = new Map();
+    const state = JSON.stringify(this.stateData);
+    let last;
+    try {
+      for (const file of files) before.set(file, read(file));
+      for (const step of [...e.steps].reverse()) last = this.undoEntry(step);
+    } catch (err) {
+      for (const [file, was] of before) {
+        try {
+          restoreFile(file, { expect: read(file).lines, ...was });
+        } catch {
+          /* put back the others; the error below still explains why undo stopped */
+        }
+      }
+      this.stateData = JSON.parse(state);
+      this.saveState();
+      this.index.refresh(this.now());
+      throw err instanceof HttpError ? err : new HttpError(409, `Cannot undo: ${err.message}`, 'conflict');
+    }
+    return { ...last, ok: true, message: `Undid: ${e.text}` };
+  }
+
   undoEntry(e) {
     if (e.type === 'multi') {
-      let last = { ok: true, message: `Undid: ${e.text}` };
-      for (const step of [...e.steps].reverse()) last = this.undoEntry(step);
-      return { ...last, message: `Undid: ${e.text}` };
+      return this.undoAll(e);
     }
     if (e.type === 'rewrite') return this.undoRewrite(e);
     if (e.type === 'insert') {

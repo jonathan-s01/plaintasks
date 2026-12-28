@@ -8,7 +8,7 @@
 const { JiraError, KEY_RE } = require('./jira');
 const { applyOp } = require('./ops');
 const { toISO } = require('./dates');
-const { transformFile, ConflictError } = require('./writer');
+const { transformFile, removeInPlace, ConflictError } = require('./writer');
 const { bucketIndex, isBucket } = require('./buckets');
 const { jiraSkipSources } = require('./parser');
 
@@ -173,6 +173,8 @@ function descAdfOf(ctx, t) {
   return out;
 }
 
+/** Jira summaries hold at most 255 characters, so a longer task name is sent, and compared, shortened. */
+const summaryOf = (t) => t.text.slice(0, 250).trim();
 const startOf = (t) => t.start || (t.notes || []).map(startedNote).find(Boolean) || null;
 const dueOf = (t) => (t.flags.done ? t.doneDate || t.due || null : t.due || null);
 
@@ -320,7 +322,7 @@ function fieldStates(ctx, entry, issue) {
     status: { file: kind, jira: statusSig(issue), same: statusInSync(cfg, kind, issue, list) },
   };
   if (kind === 'deleted') return out;
-  out.summary = { file: t.text, jira: str(f.summary), same: str(f.summary) === t.text };
+  out.summary = { file: t.text, jira: str(f.summary), same: normText(f.summary) === summaryOf(t) };
   const desc = adfToText(f.description);
   const descWant = descTextOf(ctx, t);
   out.desc = { file: descWant, jira: desc, same: descWant === desc };
@@ -406,6 +408,8 @@ function install(App, HttpError) {
     const lists = this.stateData.lists.filter((l) => l.jiraSync && l.file);
     const files = [...new Set(lists.map((l) => l.file))].filter((f) => this.fileEntry(f));
     const entries = [];
+    // A deleted copy of a line must not close an issue that a line still in use, in any file, is linked to.
+    const inUse = new Set([...this.index.tasks, ...this.index.unmarked].map((t) => t.jira).filter(Boolean));
     for (const file of files) {
       const list = listForFile(this.stateData.lists, file);
       // Buckets (jira:label) are never issues; the tasks in them get a label instead.
@@ -415,7 +419,7 @@ function install(App, HttpError) {
       const label = this.fileEntry(file).label;
       const skips = jiraSkipSources(parsed);
       parsed.items.forEach((it, i) => {
-        if (it.kind !== 'excluded' || !it.jira || it.jiraLabel) return;
+        if (it.kind !== 'excluded' || !it.jira || it.jiraLabel || inUse.has(it.jira)) return;
         entries.push({ t: { ...it, id: `x:${file}:${it.lineIndex}`, file, fileLabel: label, line: it.lineIndex + 1, notes: [], symbols: parsed.symbols, unmarkedMode: parsed.unmarkedMode }, list, excluded: true, skip: skips[i] });
       });
     }
@@ -671,12 +675,13 @@ function install(App, HttpError) {
 
       const saved = this.undoStack;
       this.undoStack = [];
-      // Find a task again after earlier writes: same file and line, same text.
+      // Find a task again after earlier writes or an edit elsewhere. Two tasks can have the same name, so never guess between them.
       const live = (t) => {
         if (t.id.startsWith('x:')) return t;
-        const hit = this.index.get(this.idAt(t.file, t.lineIndex));
-        if (hit && hit.text === t.text) return hit;
-        return this.index.tasks.find((x) => x.file === t.file && x.text === t.text) || null;
+        const same = this.index.tasks.filter((x) => x.file === t.file && x.text === t.text && x.jira === t.jira);
+        const exact = same.filter((x) => x.raw === t.raw);
+        const here = (list) => list.find((x) => x.lineIndex === t.lineIndex) || (list.length === 1 ? list[0] : null);
+        return here(exact) || here(same);
       };
       const writeLine = (t, ops) => {
         const cur = live(t);
@@ -696,7 +701,7 @@ function install(App, HttpError) {
             const fields = {
               project: { key: cfg.project },
               issuetype: { id: it.parentTaskId ? cfg.subtaskType : cfg.taskType },
-              summary: t.text.slice(0, 250),
+              summary: summaryOf(t),
             };
             if (parent) fields.parent = { key: parent };
             const desc = descAdfOf(ctx, t);
@@ -719,7 +724,14 @@ function install(App, HttpError) {
               note(false, `Created ${made.key} but could not write jira:${made.key} into ${t.fileLabel} line ${t.line}: ${err.message}. Add it by hand: ${t.text}`);
               continue;
             }
-            if (ctx.flaggedField && t.flags.waitingOnOthers) await client.update(made.key, { fields: { [ctx.flaggedField]: [{ value: 'Impediment' }] } });
+            let flagError = null;
+            if (ctx.flaggedField && t.flags.waitingOnOthers) {
+              try {
+                await client.update(made.key, { fields: { [ctx.flaggedField]: [{ value: 'Impediment' }] } });
+              } catch (err) {
+                flagError = err;
+              }
+            }
             // Read the new issue directly: JQL search can lag behind a create and miss it, which left done tasks at To Do.
             let fresh = null;
             try {
@@ -737,7 +749,8 @@ function install(App, HttpError) {
                 continue;
               }
             }
-            note(true, `Created ${made.key}: ${t.text}`);
+            if (flagError) note(false, `Created ${made.key}: ${t.text}, but could not flag it: ${flagError.message}`);
+            else note(true, `Created ${made.key}: ${t.text}`);
           } catch (err) {
             note(false, `Could not create ${t.text}: ${err.message}`);
           }
@@ -757,7 +770,7 @@ function install(App, HttpError) {
           let status = null;
           for (const it of its) {
             if (it.field === 'status') status = fileKind(t);
-            else if (it.field === 'summary') fields.summary = t.text.slice(0, 250);
+            else if (it.field === 'summary') fields.summary = summaryOf(t);
             else if (it.field === 'priority') fields.priority = { name: cfg.priorities[t.priority || 'medium'] };
             else if (it.field === 'desc') fields.description = descAdfOf(ctx, t);
             else if (it.field === 'due') fields[cfg.dueField] = dueOf(t) || null;
@@ -933,10 +946,7 @@ function install(App, HttpError) {
             if (lines[x.taskLine] !== x.raw || !startedNote((lines[x.noteLine] || '').replace(/^[ \t]*&/, ''))) throw new ConflictError('The file changed since it was read. Nothing was written.');
             lines[x.taskLine] = applyOp(x.raw, 'start', x.date, { symbols: x.symbols, unmarkedMode: x.unmarkedMode, today: this.now() });
           }
-          for (const x of [...list].sort((a, b) => b.noteLine - a.noteLine)) {
-            lines.splice(x.noteLine, 1);
-            eols.splice(x.noteLine, 1);
-          }
+          removeInPlace(lines, eols, list.map((x) => x.noteLine));
           return {};
         });
         steps.push({ type: 'rewrite', file, before: res.before, after: res.after, text: 'Started notes' });
