@@ -72,9 +72,11 @@
 
   // ---------- data ----------
 
-  async function loadSummary() {
+  async function loadSummary({ quiet = false } = {}) {
+    const old = st.summary;
     st.summary = await api(`/api/summary?scope=${encodeURIComponent(st.scope)}`);
-    renderNav();
+    const shown = (s) => s && JSON.stringify([s.views, s.lists, s.lensCounts]);
+    if (!quiet || shown(old) !== shown(st.summary)) renderNav();
     const problems = st.summary.problems.length;
     return problems;
   }
@@ -399,11 +401,14 @@
     return node;
   }
 
-  async function loadView({ focusId = null, keepIndex = null, focus = true, announceText = null } = {}) {
+  async function loadView({ focusId = null, keepIndex = null, focus = true, announceText = null, quiet = false } = {}) {
     const [model] = await Promise.all([
       api(`/api/view?view=${encodeURIComponent(st.view)}&scope=${encodeURIComponent(TAB_VIEWS.includes(st.view) ? st.scope : '')}&q=${encodeURIComponent(st.q)}&completed=${st.showCompleted ? 1 : 0}&changed=${st.changedOnly ? 1 : 0}`),
-      loadSummary(),
+      loadSummary({ quiet }),
     ]);
+    // Redrawing rows that did not change would only make a screen reader read the focused one again.
+    const shown = (m) => m && JSON.stringify({ ...m, rev: 0 });
+    if (quiet && shown(model) === shown(st.model)) return model;
     st.model = model;
     if (model.view !== st.view) {
       st.view = model.view;
@@ -432,8 +437,8 @@
     const copy = focusId && (vis.find((i) => under && i.id === focusId + under) || vis.find((i) => i.id.startsWith(`${focusId}@`)));
     if (focusId && vis.some((i) => i.id === focusId)) target = focusId;
     else if (copy) target = copy.id;
-    else if (keepIndex != null && vis.length) target = vis[Math.min(keepIndex, vis.length - 1)].id;
     else if (st.activeId && vis.some((i) => i.id === st.activeId)) target = st.activeId;
+    else if (keepIndex != null && vis.length) target = vis[Math.max(0, Math.min(keepIndex, vis.length - 1))].id;
     st.activeId = target || (vis[0] && vis[0].id) || null;
     render();
     updatePanes();
@@ -543,8 +548,10 @@
 
   // ---------- dialogs ----------
 
+  // The item is kept from when the dialog opened: if a file changes meanwhile, the selected row may be another task by the time it is saved.
   function openDialog(dlg, returnId) {
     dlg.returnId = returnId;
+    dlg.item = currentItem();
     dlg.showModal();
   }
 
@@ -561,8 +568,10 @@
   for (const dlg of document.querySelectorAll('dialog')) {
     dlg.addEventListener('close', () => {
       if (dlg.returnId && st.model && !tree.contains(document.activeElement)) {
-        const node = nodeFor(dlg.returnId);
-        if (node) setActive(dlg.returnId, true);
+        // The row may be gone if its file changed while the dialog was open.
+        const back = nodeFor(dlg.returnId) ? dlg.returnId : st.activeId;
+        if (back) setActive(back, true);
+        else $('empty').focus();
       }
     });
   }
@@ -611,7 +620,15 @@
     }
     const box = $('actions-buttons');
     box.replaceChildren();
-    const add = (label, fn) => box.append(el('button', { type: 'button', text: label, onclick: async () => { closeDialog(dlg); await fn(); } }));
+    const add = (label, fn) => box.append(el('button', { type: 'button', text: label, onclick: async () => {
+      closeDialog(dlg);
+      // Most actions work on the selected row, so stop if this one is no longer it.
+      if (st.activeId !== item.id) {
+        alertMessage(`${item.text} changed in its file. Nothing was done. Select it again.`);
+        return;
+      }
+      await fn();
+    } }));
     if (item.type === 'note') {
       add('Remove from this list', () => act('listToggle', null, item, curListId()));
       if (curListId()) {
@@ -695,7 +712,7 @@
 
   $('due-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const item = currentItem();
+    const { item } = $('due-dialog');
     const idx = activeIndex();
     const value = {};
     if ($('due-input').value.trim() !== dueInitial.due) value.due = $('due-input').value;
@@ -758,7 +775,7 @@
     }
   };
   $('jira-link').addEventListener('click', () => jiraAct(async () => {
-    const item = currentItem();
+    const { item } = $('jira-dialog');
     const idx = activeIndex();
     const key = $('jira-key').value.trim();
     if (!key) throw new Error('Enter an issue key such as ABC-123, or use Remove link.');
@@ -768,7 +785,7 @@
     await loadView({ focusId: res.focusId, keepIndex: idx });
   }));
   $('jira-unlink').addEventListener('click', () => jiraAct(async () => {
-    const item = currentItem();
+    const { item } = $('jira-dialog');
     const idx = activeIndex();
     const res = await api('/api/action', { method: 'POST', body: { id: item.id, op: 'jira', value: '' } });
     closeDialog($('jira-dialog'));
@@ -783,7 +800,7 @@
     $('jira-result').textContent = `${issue.key} is ${issue.status}. ${issue.summary}`;
   }));
   $('jira-create').addEventListener('click', () => jiraAct(async () => {
-    const item = currentItem();
+    const { item } = $('jira-dialog');
     const idx = activeIndex();
     $('jira-result').textContent = 'Creating the issue.';
     const res = await api('/api/jira/create', { method: 'POST', body: { id: item.id, project: $('jira-project').value.trim(), issueType: $('jira-type').value.trim() } });
@@ -1147,7 +1164,8 @@
   });
   $('note-cancel').addEventListener('click', () => closeDialog($('note-dialog')));
 
-  const nt = { search: true, seq: 0, timer: null };
+  // opened counts openings of the box; seq counts searches; shown is the text the results on screen are for.
+  const nt = { search: true, opened: 0, seq: 0, shown: '', timer: null };
 
   function ntOptions(results, text) {
     const sel = $('nt-results');
@@ -1160,6 +1178,7 @@
   async function ntSearch() {
     const text = $('nt-text').value.trim();
     const mine = ++nt.seq;
+    nt.shown = text;
     if (!text) {
       ntOptions([], '');
       return;
@@ -1184,7 +1203,7 @@
     myday: { today: true },
   };
 
-  function updateBlockerCount() {
+  function updateNewTaskBlockerCount() {
     const all = $('nt-blockers').querySelectorAll('input').length;
     const shown = $('nt-blockers').querySelectorAll('.row:not([hidden])').length;
     const ticked = $('nt-blockers').querySelectorAll('input:checked').length;
@@ -1207,13 +1226,13 @@
     $('nt-buckets').replaceChildren();
     $('nt-blockers').replaceChildren();
     $('nt-buckets-empty').hidden = true;
-    updateBlockerCount();
+    updateNewTaskBlockerCount();
   }
 
-  async function loadNewTaskChoices(seq) {
+  async function loadNewTaskChoices(opened) {
     try {
       const data = await api('/api/newtask-options');
-      if (seq !== nt.seq || !$('newtask-dialog').open) return;
+      if (opened !== nt.opened || !$('newtask-dialog').open) return;
       $('nt-buckets-empty').hidden = data.buckets.length > 0;
       $('nt-buckets').replaceChildren(...data.buckets.map((b, i) => el('div', { class: 'row' },
         el('input', { type: 'checkbox', id: `ntb-${i}`, value: b.id }),
@@ -1221,7 +1240,7 @@
       $('nt-blockers').replaceChildren(...data.tasks.map((c, i) => el('div', { class: 'row', 'data-text': `${c.text} ${c.file}`.toLowerCase() },
         el('input', { type: 'checkbox', id: `ntk-${i}`, value: c.id }),
         el('label', { for: `ntk-${i}`, text: `${c.text}, list ${c.file}, line ${c.line}` }))));
-      updateBlockerCount();
+      updateNewTaskBlockerCount();
     } catch (err) {
       $('nt-error').textContent = err.message;
     }
@@ -1229,7 +1248,9 @@
 
   function openNewTask(search) {
     nt.search = search;
+    nt.opened += 1;
     nt.seq += 1;
+    nt.shown = '';
     $('newtask-title').textContent = search ? 'Add a task' : 'Create a new task';
     $('nt-hint').textContent = search
       ? 'Type to search your tasks. Press Down to choose a match to add to a list, or the last choice to create a new task. Enter confirms. The options below apply only to a new task.'
@@ -1245,15 +1266,15 @@
     $('nt-list').value = cur || '';
     openDialog($('newtask-dialog'), st.activeId);
     $('nt-text').focus();
-    loadNewTaskChoices(nt.seq);
+    loadNewTaskChoices(nt.opened);
   }
 
   $('nt-blockers-filter').addEventListener('input', () => {
     const terms = $('nt-blockers-filter').value.toLowerCase().split(/\s+/).filter(Boolean);
     for (const row of $('nt-blockers').querySelectorAll('.row')) row.hidden = !terms.every((t) => row.dataset.text.includes(t));
-    updateBlockerCount();
+    updateNewTaskBlockerCount();
   });
-  $('nt-blockers').addEventListener('change', updateBlockerCount);
+  $('nt-blockers').addEventListener('change', updateNewTaskBlockerCount);
   speakOnHover($('nt-buckets'));
   speakOnHover($('nt-blockers'));
 
@@ -1289,6 +1310,7 @@
     if (e.key === 'ArrowDown' && nt.search) {
       e.preventDefault();
       clearTimeout(nt.timer);
+      nt.shown = $('nt-text').value.trim();
       $('nt-results').focus();
     }
   });
@@ -1309,6 +1331,8 @@
     const idx = activeIndex();
     const text = $('nt-text').value.trim();
     const list = $('nt-list').value || undefined;
+    // Enter can come before the search for the last letters has run.
+    if (nt.search && text && nt.shown !== text) await ntSearch();
     let choice = nt.search ? $('nt-results').value : 'create';
     if (nt.search && !text) choice = 'create';
     try {
@@ -1496,7 +1520,7 @@
 
   async function saveLists(e) {
     e.preventDefault();
-    const item = currentItem();
+    const { item } = $('lists-dialog');
     const idx = activeIndex();
     const ids = [...$('lists-choices').querySelectorAll('input:checked')].map((c) => c.value);
     const triage = item.type === 'unmarked';
@@ -1663,7 +1687,7 @@
 
   async function saveBlockers(e) {
     e.preventDefault();
-    const item = currentItem();
+    const { item } = $('blockers-dialog');
     const idx = activeIndex();
     const ids = [...$('blockers-choices').querySelectorAll('input:checked')].map((c) => c.value);
     try {
@@ -2284,7 +2308,7 @@
       return true;
     }
     if (e.key === 'r') {
-      api('/api/action', { method: 'POST', body: { op: 'refresh' } }).then(() => loadView({ focus: false })).then(() => announce('List refreshed.'));
+      api('/api/action', { method: 'POST', body: { op: 'refresh' } }).then(() => loadView({ focus: tree.contains(document.activeElement) })).then(() => announce('List refreshed.')).catch((err) => alertMessage(err.message));
       return true;
     }
     if (/^[0-9=-]$/.test(e.key) && VIEW_KEYS[e.key]) {
@@ -2518,8 +2542,27 @@
     focusInspector();
   }
 
+  // Which task the pane fields were last filled for, and the last change made here (its row id before and after).
+  let paneFor = null;
+  let paneMoved = null;
+  const sameTask = (a, b) => !!a && !!b && (a.id === b.id || (!!paneMoved && paneMoved.from === a.id && paneMoved.to === b.id) || (a.text === b.text && a.fileLabel === b.fileLabel));
+
+  // If a file change put another task in the panes, unsaved typing must not end up on it: say what was typed and drop it.
+  function dropStrayTyping() {
+    const now = paneTask();
+    const was = paneFor;
+    paneFor = now ? { id: now.id, text: now.text, fileLabel: now.fileLabel } : null;
+    const input = document.activeElement;
+    if (!was || sameTask(was, now) || !input || input.dataset.saved === undefined || input.value === input.dataset.saved) return;
+    if (!$('inspector').contains(input) && !$('notes-list').contains(input)) return;
+    alertMessage(`${was.text} changed in its file, so what you were typing was not saved: ${input.value}`);
+    input.value = input.dataset.saved;
+    input.dataset.stray = '1';
+  }
+
   function updatePanes() {
     if (!st.model) return;
+    dropStrayTyping();
     applyPanes();
     if (!$('inspector').hidden) fillInspector();
     if (!$('notes-pane').hidden) fillNotes();
@@ -2534,6 +2577,7 @@
       try {
         const res = await api('/api/action', { method: 'POST', body: { id: item.id, op, value, list: curListId() || undefined } });
         announce(res.message);
+        paneMoved = { from: item.id, to: res.focusId };
         if (op === 'addNote') {
           st.seenNotes.add(item.id);
           st.collapsed.delete(item.id);
@@ -2553,7 +2597,8 @@
   // Fields keep what you are typing: only fields that do not have focus are overwritten.
   function setField(input, value) {
     input.dataset.saved = value;
-    if (input !== document.activeElement) input.value = value;
+    if (input !== document.activeElement || input.dataset.stray) input.value = value;
+    delete input.dataset.stray;
   }
 
   const INSP_FLAGS = ['done', 'inProgress', 'ongoing', 'waitingOnMe', 'waitingOnOthers', 'important', 'question'];
@@ -2664,13 +2709,18 @@
     const extra = isTask ? item.notes.slice(item.fileNotes) : [];
     const sig = `${isTask ? item.id : ''}|${lines.length}|${extra.join('\u0000')}`;
     if (box.dataset.sig !== sig) {
-      const activeId = box.contains(document.activeElement) ? document.activeElement.id : null;
+      const active = box.contains(document.activeElement) ? document.activeElement : null;
+      const typed = active && active.value !== active.dataset.saved ? active.value : null;
       box.dataset.sig = sig;
       box.replaceChildren(
         ...lines.map((_, i) => el('div', {}, el('label', { for: `pn-${i}`, text: `Note ${i + 1} of ${lines.length}` }), el('input', { type: 'text', id: `pn-${i}`, autocomplete: 'off', spellcheck: 'true' }))),
         ...extra.map((n) => el('p', { text: n })),
       );
-      if (activeId && $(activeId)) $(activeId).focus();
+      lines.forEach((text, i) => setField($(`pn-${i}`), text));
+      if (active && $(active.id)) {
+        if (typed !== null) $(active.id).value = typed;
+        $(active.id).focus();
+      }
     }
     lines.forEach((text, i) => setField($(`pn-${i}`), text));
   }
@@ -2734,7 +2784,7 @@
         const hadFocus = tree.contains(document.activeElement);
         const idx = activeIndex();
         const before = st.model ? st.model.items.map((i) => i.id).join() : '';
-        await loadView({ focus: hadFocus, keepIndex: idx });
+        await loadView({ focus: hadFocus, keepIndex: idx, quiet: true });
         const after = st.model.items.map((i) => i.id).join();
         if (!data.recentlyWrote && before !== after) announce('The list was updated because a file changed.');
       }, 300);

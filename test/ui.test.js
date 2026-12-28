@@ -45,7 +45,7 @@ async function openPage(env, page = '/') {
     virtualConsole: new VirtualConsole().sendTo(console),
     beforeParse(window) {
       window.fetch = (u, o) => fetch(new URL(u, env.base), o);
-      window.EventSource = class { addEventListener() {} close() {} };
+      window.EventSource = class { addEventListener(name, fn) { if (name === 'changed') window.fileChanged = () => fn({ data: JSON.stringify({ recentlyWrote: false }) }); } close() {} };
       window.HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
       window.HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); this.dispatchEvent(new window.Event('close')); };
     },
@@ -967,4 +967,131 @@ test('app layout: sidebar, tabs, details and notes panes pass axe; Enter opens d
   } finally {
     await env.close();
   }
+});
+
+// ---- files changing under an open window, and lost focus ----
+
+/** Rewrites a file as another program would, tells the page, and waits until its reload has been drawn. */
+async function editElsewhere(env, win, name, body) {
+  fs.writeFileSync(path.join(env.notes, name), body);
+  env.app.index.refresh(new Date(2026, 10, 16, 9));
+  win.fileChanged();
+  await new Promise((r) => { setTimeout(r, 600); });
+}
+const rowOf = (doc, text) => [...doc.querySelectorAll('#tree [data-id]')].find((r) => r.querySelector('.text').textContent === `${text}. `);
+async function openOn(t, files, text) {
+  const env = await boot(files);
+  t.after(() => env.close());
+  const dom = await openPage(env);
+  const win = dom.window;
+  t.after(() => win.close());
+  const doc = win.document;
+  await waitFor(() => rowOf(doc, text), `row ${text}`);
+  rowOf(doc, text).focus();
+  return { env, win, doc, read: (f) => fs.readFileSync(path.join(env.notes, f), 'utf8') };
+}
+
+test('a line added above by another program leaves you on the same task', async (t) => {
+  const { env, win, doc } = await openOn(t, { 'a.txt': '@ one\n@ two\n@ three\n' }, 'two');
+  await editElsewhere(env, win, 'a.txt', '@ new\n@ one\n@ two\n@ three\n');
+  assert.ok(rowOf(doc, 'new'), 'the list was updated');
+  assert.equal(doc.activeElement, rowOf(doc, 'two'));
+});
+
+test('a list that was empty shows a task added by another program', async (t) => {
+  const { env, win, doc } = await openOn(t, { 'a.txt': '@ one\n' }, 'one');
+  await editElsewhere(env, win, 'a.txt', '\n');
+  assert.equal(doc.querySelectorAll('#tree [data-id]').length, 0);
+  await editElsewhere(env, win, 'a.txt', '@ back again\n');
+  assert.ok(rowOf(doc, 'back again'));
+});
+
+test('a reload that changes nothing keeps the focused row, so it is not read out again', async (t) => {
+  const { env, win, doc } = await openOn(t, { 'a.txt': '@ one\n@ two\n' }, 'two');
+  const row = rowOf(doc, 'two');
+  await editElsewhere(env, win, 'a.txt', '@ one\n@ two\n');
+  assert.equal(rowOf(doc, 'two'), row, 'same element');
+  assert.equal(doc.activeElement, row);
+});
+
+test('r keeps focus in the list', async (t) => {
+  const { win, doc } = await openOn(t, { 'a.txt': '@ one\n@ two\n' }, 'two');
+  key(win, doc.activeElement, 'r');
+  await waitFor(() => /List refreshed/.test(doc.getElementById('live').textContent), 'refreshed');
+  assert.equal(doc.activeElement, rowOf(doc, 'two'));
+});
+
+test('the date box changes the task it was opened for, or nothing, when the file changes meanwhile', async (t) => {
+  const { env, win, doc, read } = await openOn(t, { 'a.txt': '@ one\n@ two\n@ three\n' }, 'two');
+  key(win, doc.activeElement, 'd');
+  await waitFor(() => doc.getElementById('due-dialog').open, 'date box');
+  await editElsewhere(env, win, 'a.txt', '@ one\n+ two\n@ three\n');
+  doc.getElementById('due-input').value = '2026-12-01';
+  doc.getElementById('due-form').dispatchEvent(new win.Event('submit', { cancelable: true, bubbles: true }));
+  await waitFor(() => doc.getElementById('due-error').textContent, 'error in the box');
+  assert.equal(read('a.txt'), '@ one\n+ two\n@ three\n');
+  doc.getElementById('due-cancel').click();
+  assert.ok(doc.getElementById('tree').contains(doc.activeElement), 'focus returns to the list although that row is gone');
+});
+
+test('a name being typed in the details panel is not saved onto another task', async (t) => {
+  const { env, win, doc, read } = await openOn(t, { 'a.txt': '@ one\n@ two\n@ three\n' }, 'two');
+  key(win, doc.activeElement, 'Enter');
+  const input = doc.getElementById('insp-text');
+  await waitFor(() => doc.activeElement === input, 'name field');
+  input.value = 'two changed';
+  await editElsewhere(env, win, 'a.txt', '@ one\n+ two\n@ three\n');
+  await waitFor(() => /two changed/.test(doc.getElementById('alert').textContent), 'a message with what was typed');
+  key(win, input, 'Enter');
+  await new Promise((r) => { setTimeout(r, 200); });
+  assert.equal(read('a.txt'), '@ one\n+ two\n@ three\n');
+});
+
+test('a name being typed in the details panel survives a new date on the same task', async (t) => {
+  const { env, win, doc, read } = await openOn(t, { 'a.txt': '@ one\n@ two\n' }, 'two');
+  key(win, doc.activeElement, 'Enter');
+  const input = doc.getElementById('insp-text');
+  await waitFor(() => doc.activeElement === input, 'name field');
+  input.value = 'two changed';
+  await editElsewhere(env, win, 'a.txt', '@ one\n@ two due:2026-12-01\n');
+  key(win, input, 'Enter');
+  await waitFor(() => /two changed/.test(read('a.txt')), 'saved');
+  assert.equal(read('a.txt'), '@ one\n@ two changed due:2026-12-01\n');
+});
+
+test('moving from the task name to a note field keeps the note text in the field', async (t) => {
+  const { win, doc, read } = await openOn(t, { 'a.txt': '@ one\n\tfirst note\n' }, 'one');
+  key(win, doc.activeElement, 'Enter');
+  const input = doc.getElementById('insp-text');
+  await waitFor(() => doc.activeElement === input && doc.getElementById('pn-0'), 'both panels');
+  input.value = 'one renamed';
+  input.dispatchEvent(new win.Event('change', { bubbles: true }));
+  doc.getElementById('pn-0').focus();
+  await waitFor(() => /renamed/.test(read('a.txt')) && rowOf(doc, 'one renamed'), 'renamed');
+  assert.equal(doc.activeElement.id, 'pn-0');
+  assert.equal(doc.activeElement.value, 'first note');
+});
+
+test('the new task box says how many tasks it could wait for', async (t) => {
+  const { win, doc } = await openOn(t, { 'a.txt': '@ one\n@ two\n' }, 'two');
+  key(win, doc.activeElement, 'm');
+  await waitFor(() => doc.querySelectorAll('#nt-blockers input').length === 2, 'choices');
+  assert.equal(doc.getElementById('nt-blockers-count').textContent, '0 ticked. Showing 2 of 2 tasks.');
+});
+
+test('Enter straight after typing uses the whole text, not matches for the first part of it', async (t) => {
+  const { env, win, doc, read } = await openOn(t, { 'a.txt': '@ call Sam\n@ two\n' }, 'two');
+  env.app.setMaster({ path: path.join(env.notes, 'a.txt') });
+  key(win, doc.activeElement, 'n');
+  await waitFor(() => doc.getElementById('newtask-dialog').open, 'box');
+  const input = doc.getElementById('nt-text');
+  input.value = 'call';
+  input.dispatchEvent(new win.Event('input'));
+  await waitFor(() => doc.getElementById('nt-results').options.length === 2, 'a match');
+  input.value = 'call the plumber';
+  input.dispatchEvent(new win.Event('input'));
+  doc.getElementById('nt-list').value = 'mylist';
+  doc.getElementById('newtask-form').dispatchEvent(new win.Event('submit', { cancelable: true, bubbles: true }));
+  await waitFor(() => !doc.getElementById('newtask-dialog').open, 'closed');
+  assert.match(read('a.txt'), /@ call the plumber/);
 });

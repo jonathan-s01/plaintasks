@@ -231,7 +231,8 @@ class Index extends EventEmitter {
     });
 
     nameFiles(files, tasks, unmarked);
-    const signature = sig.join('\n') + `\n${problems.length}|${rtf.length}`;
+    // The day is part of it: at midnight tasks become due or overdue although no file changed.
+    const signature = `${today.toDateString()}\n${sig.join('\n')}\n${problems.length}|${rtf.length}`;
     const changed = signature !== this.signature || JSON.stringify(cfg.folders) !== this.cfgSig;
     this.cfgSig = JSON.stringify(cfg.folders);
     for (const key of this.cache.keys()) if (!seen.has(key)) this.cache.delete(key);
@@ -363,7 +364,8 @@ class Index extends EventEmitter {
         try {
           this.refresh();
         } catch (err) {
-          this.emit('error', err);
+          // Nothing listens for 'error', and an unheard one would end the process. The next rescan tries again.
+          console.error(`Could not rescan the files: ${err.message}`);
         }
       }, 250);
     };

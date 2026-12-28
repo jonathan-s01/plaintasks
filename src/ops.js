@@ -13,7 +13,8 @@ function decompose(raw) {
 }
 
 function compose(d) {
-  return d.indent + (d.run ? d.run + d.gap : '') + d.body;
+  // Without a marker, a space left where a token was removed would become indentation and nest the line under the one above.
+  return d.indent + (d.run ? d.run + d.gap + d.body : d.body.replace(/^[ \t]+/, ''));
 }
 
 function symbolFor(flag, symbols) {
@@ -103,6 +104,7 @@ function applyOp(raw, op, arg, ctx) {
       // Rewords the task, keeping its tokens (dates, jira:, jira:label, jira:skip, jira:yes, goal:, p:, id:, after:, ask:) in their order.
       const text = String(arg || '').replace(/\s+/g, ' ').trim();
       if (!text) throw new OpError('The new text is empty');
+      if (!d.run && markerInfo(text)) throw new OpError('The name cannot start with a task symbol here. Add a word before it.');
       const spans = findDateTokens(d.body, today).map((t) => [t.start, t.end]);
       for (const re of [new RegExp(JIRA_RE.source, 'g'), new RegExp(JIRA_LABEL_RE.source, 'gi'), new RegExp(JIRA_SKIP_RE.source, 'gi'), new RegExp(JIRA_YES_RE.source, 'gi'), new RegExp(GOAL_RE.source, 'g'), new RegExp(PRIORITY_RE.source, 'gi'), new RegExp(ID_RE.source, 'g'), new RegExp(AFTER_RE.source, 'g'), new RegExp(ASK_RE.source, 'gu')]) {
         let m;

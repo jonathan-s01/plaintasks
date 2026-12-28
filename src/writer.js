@@ -19,12 +19,21 @@ class UnsupportedFileError extends Error {
   }
 }
 
+function strictUtf8(buf) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf);
+  } catch {
+    throw new UnsupportedFileError('Not UTF-8 or UTF-16 text; skipped to avoid corrupting it');
+  }
+}
+
 /** Decode file bytes, remembering the encoding so it can be written back identically. */
 function decode(buf) {
   if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
-    return { encoding: 'utf8-bom', text: buf.subarray(3).toString('utf8') };
+    return { encoding: 'utf8-bom', text: strictUtf8(buf.subarray(3)) };
   }
   if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    if (buf.length % 2) throw new UnsupportedFileError('Malformed UTF-16 file');
     return { encoding: 'utf16le', text: buf.subarray(2).toString('utf16le') };
   }
   if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
@@ -32,12 +41,7 @@ function decode(buf) {
     if (swapped.length % 2) throw new UnsupportedFileError('Malformed UTF-16 file');
     return { encoding: 'utf16be', text: swapped.swap16().toString('utf16le') };
   }
-  let text;
-  try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
-  } catch {
-    throw new UnsupportedFileError('Not UTF-8 or UTF-16 text; skipped to avoid corrupting it');
-  }
+  const text = strictUtf8(buf);
   if (text.includes('\u0000')) throw new UnsupportedFileError('Looks like a binary file');
   return { encoding: 'utf8', text };
 }
@@ -72,7 +76,9 @@ function locate(lines, lineIndex, expected) {
 }
 
 /** Re-reads the file, lets `edit(lines, eols)` change it in place, and writes it back atomically with the same encoding. */
-function editFile(file, edit) {
+function editFile(target, edit) {
+  // Follow a symbolic link: the rename below would otherwise replace the link and leave the real file unchanged.
+  const file = fs.realpathSync(target);
   const before = readTextFile(file);
   const { lines, eols } = splitLines(before.text);
   const original = lines.join('\u0000');
@@ -90,7 +96,8 @@ function editFile(file, edit) {
   try {
     const fd = fs.openSync(tmp, 'w', before.stat.mode & 0o7777);
     try {
-      fs.writeSync(fd, encode(out, before.encoding));
+      // writeFileSync keeps going after a short write; writeSync alone could leave a cut-off file.
+      fs.writeFileSync(fd, encode(out, before.encoding));
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
